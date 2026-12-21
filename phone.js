@@ -36,7 +36,7 @@
       '<p>进度默认按项目显示执行中和最近 24 小时结束的对话。若主机已启用预览，可看到经过滤的公开更新与结果片段。点击对话看详情，选择「全部」查看历史。</p>' +
       '<p>主机约每 30 秒更新，手机每 12 秒检查更新。看板不向 Codex 发消息。仅在手机上查看已生成的进度不会调用模型。</p></details>';
     const vault = window.AuroraUnlock;
-    let offer = null, unlockRequest = null;
+    let offer = null, unlockRequest = null, createdHere = false;
     let session = null, generation = 0, idleAt = Date.now(), paused = false, hidden = document.hidden;
     let page = 'home', filter = '', query = '', timer, flashTimer, edit = null;
     const pageSize = 40;
@@ -104,16 +104,17 @@
     function offerView() {
       if (!offer) return session?.justSaved ? '<div role="status" class="unlock-done">' + icon('Check') +
         '<span>已保存到当前入口。下次打开点「用 Face ID 解锁」。</span></div>' : '';
-      const label = offer.draft ? '验证并保存' : '启用 Face ID';
-      const note = offer.draft ? '已创建通行密钥，还需验证一次才能保存。请勿刷新。' :
-        '仅在自己的设备上启用。已创建过通行密钥？点下方「使用已有通行密钥」，选择 Aurora Guard。';
+      const label = offer.draft ? '验证并保存' : '使用已有通行密钥';
+      const note = offer.draft ? '还需验证一次才能保存。请勿刷新。' :
+        '要用 Face ID 解锁，请选已有的 Aurora Guard 通行密钥。只需绑定一条。';
       const busy = unlockRequest ? ' disabled' : '';
       return '<section class="unlock-offer"><div class="spread"><strong>' +
         (offer.draft ? '密串尚未保存' : '下次免输密串') + '</strong>' +
         button('dismiss-unlock','暂不启用','X','iconbtn') + '</div><p>' + note + '</p>' +
-        '<button class="btn primary" data-act="' + (offer.draft ? 'seal-unlock' : 'setup-unlock') +
+        '<button class="btn primary" data-act="' + (offer.draft ? 'seal-unlock' : 'use-existing') +
         '"' + busy + '>' + icon('KeyRound') + label + '</button>' +
-        (offer.draft ? '' : '<button class="btn textbtn" data-act="use-existing"' + busy + '>使用已有通行密钥</button>') +
+        (offer.draft || createdHere || offer.noPrf ? '' :
+          '<button class="btn textbtn" data-act="new-unlock"' + busy + '>首次设置</button>') +
         '<div role="status" id="unlock-status">' + esc(offer.message) + '</div></section>';
     }
     function unlockError(error) {
@@ -137,6 +138,7 @@
       try {
         if (!pending.draft) {
           const draft = action === 'use-existing' ? await vault.existing(request.signal) : await vault.begin(request.signal);
+          if (action === 'setup-unlock') createdHere = true;
           if (offer !== pending) return;
           pending.draft = draft;
           pending.until = Date.now() + 90000;
@@ -149,6 +151,7 @@
         session.justSaved = true;
       } catch (error) {
         if (offer === pending) {
+          if (error?.name === 'NoPrfError') pending.noPrf = true;
           if (['NoPrfError','PlatformError','NotSupportedError'].includes(error?.name)) pending.draft=null;
           pending.message = pending.draft && action==='setup-unlock' && error?.name==='NotAllowedError'
             ? '请点「验证并保存」，按系统提示确认。' : unlockError(error);
@@ -711,7 +714,16 @@
       if (act === 'exit') return login();
       if (act === 'close') return close();
       if (act === 'unlock') return void unlock(target);
-      if (['setup-unlock','seal-unlock','use-existing'].includes(act)) return void setupUnlock(act);
+      if (act === 'new-unlock' && offer && !createdHere && !unlockRequest && !offer.draft && !offer.noPrf) {
+        return modal('首次创建通行密钥？','<div class="pad"><p>如果「密码」里已有 Aurora Guard，请返回并选择「使用已有通行密钥」。重复创建会留下多条记录。系统不支持加密时，请改用密码自动填充。</p>' +
+          button('close','返回使用已有通行密钥','','primary wide') + button('setup-unlock','确认创建新通行密钥','','wide') + '</div>');
+      }
+      if (act === 'setup-unlock') {
+        if (!dialog.open || createdHere || !offer || offer.noPrf) return;
+        close();
+        return void setupUnlock(act);
+      }
+      if (act === 'seal-unlock' || act === 'use-existing') return void setupUnlock(act);
       if (act === 'dismiss-unlock') { clearOffer(); render(); return; }
       if (act === 'forget-unlock' && !session && !unlockRequest) {
         return modal('移除解锁副本？','<div class="pad"><p>请先确认你已备份密串。这里只移除当前入口的密文，保留系统通行密钥和云端配对权限。</p>' +
@@ -775,7 +787,10 @@
     }
     function checkIdle() {
       if (enrollment?.until) { isCurrent(enrollment); return; }
-      if (offer && Date.now() >= offer.until) { clearOffer(); render(); }
+      if (offer && Date.now() >= offer.until) {
+        if (dialog.querySelector('[data-act=setup-unlock]')) close();
+        clearOffer(); render();
+      }
       const elapsed = Date.now() - idleAt;
       if (elapsed >= 900000 && (session || !document.getElementById('code') || document.getElementById('code').value)) {
         login('闲置 15 分钟，已自动退出。');
