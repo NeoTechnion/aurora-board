@@ -30,15 +30,17 @@
     const help = '<details class="guide"><summary>使用说明</summary>' +
       '<p>请将密串备份到自己的密码管理器，勿分享或发送到聊天。默认退出后需重新输入。建议先添加到主屏幕，从主屏幕图标打开并连接，90 秒内可在概览启用 Face ID。</p>' +
       '<p>支持通行密钥加密的设备可在当前浏览器内保存加密副本。系统也可能使用设备密码，通行密钥可通过 iCloud 同步。换入口、清除网站数据或丢失通行密钥后需用备份或重新配对。</p>' +
+      '<p>无法使用通行密钥加密时，可自选 Apple「密码」自动填充。新增网站 ' + esc(location.hostname) + '，用户名 Aurora，密码填自己的完整配对密串。仅在核对网址后填充。开启 iCloud 钥匙串会同步这条密码。</p>' +
       '<p>这里只能查看脱敏进度和编辑清单。没有 Guard 入口，不能远控电脑或执行命令。清单变更需电脑确认，通常请预留约 60 秒。</p>' +
       '<p>切到后台会遮挡内容并停止刷新。闲置 2 分钟暂停同步，15 分钟自动退出。用 Safari 的分享菜单可将此页添加到主屏幕。</p>' +
-      '<p>全部项目模式仅同步对话标题、时间、最新一轮状态和阶段提示。主机约每 30 秒更新一次，手机每 12 秒检查更新。进度和任务都需要联网。</p></details>';
+      '<p>进度默认按项目显示执行中和最近 24 小时结束的对话。若主机已启用预览，可看到经过滤的公开更新与结果片段。点击对话看详情，选择「全部」查看历史。</p>' +
+      '<p>主机约每 30 秒更新，手机每 12 秒检查更新。看板不向 Codex 发消息。仅在手机上查看已生成的进度不会调用模型。</p></details>';
     const vault = window.AuroraUnlock;
     let offer = null, unlockRequest = null;
     let session = null, generation = 0, idleAt = Date.now(), paused = false, hidden = document.hidden;
     let page = 'home', filter = '', query = '', timer, flashTimer, edit = null;
     const pageSize = 40;
-    let pageNumber = 0, projectId = null, enrollment = null;
+    let pageNumber = 0, projectId = null, enrollment = null, detail = null;
     const welcome = '<main class="welcome"><section><div class="loginart"><img src="./mark.svg" alt="" width="46" height="46">Aurora</div>';
 
     function flash(message) {
@@ -51,6 +53,7 @@
       if (dialog.open) dialog.close();
       dialog.replaceChildren();
       edit = null;
+      detail = null;
     }
     function login(reason = '') {
       generation++;
@@ -69,15 +72,18 @@
       pageNumber = 0; projectId = null;
       toast.hidden = true; toast.textContent = '';
       const saved = vault?.saved();
+      const place = window.navigator.standalone || window.matchMedia('(display-mode: standalone)').matches ? '主屏幕应用' : '当前浏览器';
       root.innerHTML = welcome +
         '<div class="loginbody"><h1>随身工作台</h1><p>查看 Codex 脱敏进度，随时更新任务清单。</p>' +
         (saved ? button('unlock','用 Face ID 解锁','KeyRound','primary wide') +
-          '<small>使用通行密钥，按系统提示验证身份。</small>' : '') +
+          '<small>' + place + '已保存加密副本，请按系统提示验证。</small>' :
+          '<small>' + place + '没有解锁副本。已在其他入口启用？请回到那个入口。</small>') +
         button('enroll','免扫码配对','Smartphone',saved ? 'wide' : 'primary wide') +
         '<div class="login-divider">已有配对密串</div>' +
-        '<form id="signin" autocomplete="off"><label for="code">配对密串</label>' +
-        '<input id="code" required type="password" maxlength="300" spellcheck="false" autocorrect="off" autocapitalize="none" autocomplete="off" placeholder="粘贴电脑提供的密串">' +
-        '<small>' + (saved ? '也可以使用备份密串连接。' : '连接后可在概览启用 Face ID。请另存密串备份。') + '</small>' +
+        '<form id="signin" method="post"><label for="code">配对密串</label>' +
+        '<input type="text" name="username" autocomplete="username" value="Aurora" hidden>' +
+        '<input id="code" name="password" required type="password" maxlength="300" spellcheck="false" autocorrect="off" autocapitalize="none" autocomplete="current-password" placeholder="粘贴或用「密码」自动填充">' +
+        '<small>' + (saved ? '也可以使用备份密串连接。' : '连接后在概览启用 Face ID，或关联已有通行密钥。') + '</small>' +
         '<button type="submit" class="btn wide">' + icon('KeyRound') + '连接工作台</button>' +
         '<div class="err" role="alert">' + esc(reason) + '</div></form>' +
         (saved ? button('forget-unlock','移除此处的解锁副本','','wide textbtn') : '') + help + '</div></section></main>';
@@ -96,44 +102,57 @@
       offer = null;
     }
     function offerView() {
-      if (!offer) return '';
+      if (!offer) return session?.justSaved ? '<div role="status" class="unlock-done">' + icon('Check') +
+        '<span>已保存到当前入口。下次打开点「用 Face ID 解锁」。</span></div>' : '';
       const label = offer.draft ? '验证并保存' : '启用 Face ID';
-      const note = offer.draft ? '再验证一次，用刚创建的通行密钥加密密串。' :
-        '仅在自己的设备上启用。密串加密保存在当前入口，请另存备份。系统也可用设备密码验证。';
-      return '<section class="unlock-offer"><div class="spread"><strong>下次免输密串</strong>' +
+      const note = offer.draft ? '已创建通行密钥，还需验证一次才能保存。请勿刷新。' :
+        '仅在自己的设备上启用。已创建过通行密钥？点下方「使用已有通行密钥」，选择 Aurora Guard。';
+      const busy = unlockRequest ? ' disabled' : '';
+      return '<section class="unlock-offer"><div class="spread"><strong>' +
+        (offer.draft ? '密串尚未保存' : '下次免输密串') + '</strong>' +
         button('dismiss-unlock','暂不启用','X','iconbtn') + '</div><p>' + note + '</p>' +
         '<button class="btn primary" data-act="' + (offer.draft ? 'seal-unlock' : 'setup-unlock') +
-        '"' + (unlockRequest ? ' disabled' : '') + '>' + icon('KeyRound') + label + '</button>' +
+        '"' + busy + '>' + icon('KeyRound') + label + '</button>' +
+        (offer.draft ? '' : '<button class="btn textbtn" data-act="use-existing"' + busy + '>使用已有通行密钥</button>') +
         '<div role="status" id="unlock-status">' + esc(offer.message) + '</div></section>';
     }
     function unlockError(error) {
       if (['NotAllowedError','AbortError'].includes(error?.name)) return '已取消或验证超时，可重试。';
       if (error?.name === 'NotSupportedError') return '当前系统或密码管理器不支持通行密钥加密，请用配对密串。';
+      if (error?.name === 'NoPrfError') return '此通行密钥没有提供加密结果（PRF），无法保存。可改用 Apple「密码」自动填充，见使用说明。';
+      if (error?.name === 'PlatformError') return '请选择本机通行密钥，不要从另一台设备扫码。';
+      if (error?.name === 'InvalidStateError') return '当前入口已有加密副本，退出后可直接解锁。';
+      if (['SecurityError','QuotaExceededError'].includes(error?.name)) return '浏览器阻止了访问或保存，请在非无痕窗口检查网站存储权限。';
+      if (error?.name === 'NotFoundError') return '未找到原通行密钥，请选择 Aurora Guard 或重新创建。';
       return '解锁设置或验证未成功。请检查通行密钥，或使用备份密串连接。';
     }
-    async function setupUnlock(seal) {
+    async function setupUnlock(action) {
       const pending = offer;
-      if (!pending || !session || unlockRequest || seal !== !!pending.draft) return;
+      if (!pending || !session || unlockRequest || (action === 'seal-unlock') !== !!pending.draft) return;
       if (Date.now() >= pending.until) { clearOffer(); render(); return; }
       const request = unlockRequest = new AbortController();
       pending.message = '请完成系统验证…';
       pending.until = Date.now() + 90000;
       render();
       try {
-        if (seal) {
-          await vault.save(pending.draft,pending.code,request.signal);
-          if (offer !== pending) return;
-          clearOffer();
-          flash('已启用。下次打开此入口，点「用 Face ID 解锁」。');
-        } else {
-          const draft = await vault.begin(request.signal);
+        if (!pending.draft) {
+          const draft = action === 'use-existing' ? await vault.existing(request.signal) : await vault.begin(request.signal);
           if (offer !== pending) return;
           pending.draft = draft;
           pending.until = Date.now() + 90000;
-          pending.message = '';
+          pending.message = '正在验证并保存…';
+          render();
         }
+        await vault.save(pending.draft,pending.code,request.signal);
+        if (offer !== pending) return;
+        clearOffer();
+        session.justSaved = true;
       } catch (error) {
-        if (offer === pending) pending.message = unlockError(error);
+        if (offer === pending) {
+          if (['NoPrfError','PlatformError','NotSupportedError'].includes(error?.name)) pending.draft=null;
+          pending.message = pending.draft && action==='setup-unlock' && error?.name==='NotAllowedError'
+            ? '请点「验证并保存」，按系统提示确认。' : unlockError(error);
+        }
       } finally {
         if (unlockRequest === request) unlockRequest = null;
         if (offer === pending || !offer) render();
@@ -403,15 +422,26 @@
       const state = Object.hasOwn(labels, t.status) ? t.status : 'unknown';
       return '<span class="pill ' + esc(state) + '">' + (state === 'running' ? '<i></i>' : '') + esc(labels[state]) + '</span>';
     }
-    function threadRow(t) {
+    function recent(t) {
+      if (t.status === 'running') return true;
+      const age = Date.now() - Date.parse(t.at);
+      return ['completed','interrupted','failed'].includes(t.status) && age >= -90000 && age < 86400000;
+    }
+    function excerpts(t) {
+      if (!t.updates?.length || (t.projectId && !recent(t))) return [];
+      return t.updates;
+    }
+    function threadRow(t, grouped = false) {
       const index = session.snapshot.threads.indexOf(t);
       const project = session.projects.get(t.projectId);
+      const message = excerpts(t)[0];
+      const label = message?.kind === 'result' ? '结果' : message?.kind === 'progress' ? '进展' : '';
       return '<button type="button" class="convo" data-act="thread" data-index="' + index + '"><div class="row">' +
-        '<span class="source">' + icon(project ? 'Folder' : 'MessagesSquare', 15) + '<span>' +
-        esc(project?.name || 'Codex') + '</span></span><span class="dotsep">·</span>' + time(t.at) + pill(t) +
+        (grouped === true ? '' : '<span class="source">' + icon(project ? 'Folder' : 'MessagesSquare', 15) + '<span>' +
+        esc(project?.name || 'Codex') + '</span></span><span class="dotsep">·</span>') + time(t.at) + pill(t) +
         '</div><h3>' + esc(t.title || '未命名对话') + '</h3>' +
-        (t.updates?.length ? '<p>' + esc(t.updates[0].text) + '</p>' : '') +
-        (t.status === 'running' && t.step ? '<div class="moving">' + icon('Activity', 15) + esc(t.step) + '</div>' : '') + '</button>';
+        (message ? '<p class="excerpt">' + (label ? '<b>' + label + '</b>' : '') + esc(message.text) + '</p>' : '') +
+        (!message && t.status === 'running' && t.step ? '<div class="moving">' + icon('Activity', 15) + esc(t.step) + '</div>' : '') + '</button>';
     }
     function taskRow(t) {
       const i = session.tasks.indexOf(t), done = t.state === 'done', lock = writable(session) ? '' : ' disabled';
@@ -435,11 +465,12 @@
       const todo = s.tasks.filter(t => t.state !== 'done');
       const counts = [['running', s.online && !stale(s) && s.snapshot.available !== false ? running.length : '—', '执行中'],
         ['tasks',todo.length,'待办任务'],['done',s.tasks.length - todo.length,'已完成']];
-      const cards = (running.length ? running : threads).slice(0, 3);
+      const active = threads.filter(recent);
+      const cards = active.slice(0, 3);
       return '<section class="hero"><div class="kicker">' + icon('Activity', 17) + '最近进展</div><div class="numbers">' +
         counts.map(([act,n,label]) => '<button data-act="' + act + '"><strong>' + n + '</strong><span>' + label + '</span></button>').join('') +
         '</div></section><div class="columns">' +
-        panel('Codex 进度 <span class="count">' + threads.length + '</span>', navButton('threads','查看全部'), cards.map(threadRow).join('') || blank('暂无进度','MessagesSquare')) +
+        panel('活跃对话 <span class="count">' + active.length + '</span>', navButton('threads','按项目查看'), cards.map(t=>threadRow(t)).join('') || blank('最近 24 小时暂无活跃对话','MessagesSquare')) +
         panel('任务清单 <span class="count">' + todo.length + '</span>', navButton('tasks','查看全部'),
           (todo.slice(0,5).map(taskRow).join('') || (s.tasks.length ? blank('暂无待办任务','CircleCheckBig') : emptyTasks())) +
           (writable(s) ? button('add','添加任务','Plus','textbtn addline') : '')) + '</div>';
@@ -465,17 +496,44 @@
         jump + '</select>' + icon('ChevronDown',15) + '</label><button data-act="next"' +
         (pageNumber === n-1 ? ' disabled' : '') + '>下一页' + icon('ChevronRight',16) + '</button></div>';
     }
+    function projectGroups(s, rows) {
+      const groups = new Map();
+      for (const t of rows) {
+        const p = s.projects.get(t.projectId);
+        if (!groups.has(p)) groups.set(p,{items:[],older:0});
+        const group = groups.get(p);
+        if (recent(t)) group.items.push(t);
+        else group.older++;
+      }
+      const active = [], older = [];
+      for (const [p,{items,older:count}] of groups) {
+        const name = esc(p?.name || 'Codex');
+        const index = s.snapshot.projects.indexOf(p);
+        const history = count ? button('history','历史 ' + count,'ChevronRight','textbtn project-history',index) : '';
+        const title = '<h2>' + icon('Folder',17) + '<span>' + name + '</span></h2>';
+        const group = '<section class="panel project-group"><div class="phead">' + title +
+          '<div class="more">' + history + '</div></div>' +
+          items.map(t => threadRow(t,true)).join('') + '</section>';
+        if (items.length) active.push(group);
+        else older.push(group);
+      }
+      if (!groups.size) return blank('暂无匹配对话','MessagesSquare') + button('clear','清除筛选','','textbtn reset-filter');
+      const archived = !older.length ? '' : '<details class="quiet-projects"' + (projectId !== null || query.trim() ? ' open' : '') +
+        '><summary>仅有历史对话的项目 · ' + older.length + '</summary>' + older.join('') + '</details>';
+      return (active.join('') || blank('最近 24 小时暂无匹配的活跃对话','MessagesSquare')) + archived;
+    }
     function results(s) {
       const threads = page === 'threads', needle = query.trim().toLowerCase();
       const match = part => String(part || '').toLowerCase().includes(needle);
       const rows = threads ? s.snapshot.threads.filter(t => {
         const project = s.projects.get(t.projectId);
         return (projectId === null || projectId === project?.id) &&
-          (filter === 'all' || filter === t.status || (filter === 'uncertain' && ['unknown','stale'].includes(t.status))) &&
-          (!needle || match(project?.name) || match(t.title) || match(t.step) || t.updates?.some(u => match(u.text)));
+          (filter === 'recent' || filter === 'all' || filter === t.status || (filter === 'uncertain' && ['unknown','stale'].includes(t.status))) &&
+          (!needle || match(project?.name) || match(t.title) || match(t.step) || excerpts(t).some(u => match(u.text)));
       }) : s.tasks.filter(t => (projectId === null || t.project.id === projectId) &&
         (filter === 'all' || filter === t.state || (filter === 'active' && t.state !== 'done')) &&
         (!needle || match(t.title) || match(t.project.name)));
+      if (threads && filter === 'recent') return projectGroups(s,rows);
       pageNumber = Math.max(0, Math.min(pageNumber, Math.ceil(rows.length / pageSize)-1));
       const from = pageNumber * pageSize, to = Math.min(from + pageSize, rows.length);
       const slice = rows.slice(from,to).map(threads ? threadRow : taskRow).join('');
@@ -491,7 +549,7 @@
     }
     function list(s) {
       const threads = page === 'threads';
-      const options = threads ? [['all','全部'],['running','执行中'],['completed','完成'],['failed','失败'],['interrupted','中断'],['uncertain','未确认']] :
+      const options = threads ? [['recent','活跃'],['running','执行中'],['completed','完成'],['failed','失败'],['interrupted','中断'],['uncertain','未知'],['all','全部']] :
         [['active','未完成'],['doing','进行中'],['done','已完成'],['all','全部']];
       const placeholder = threads ? '搜索对话标题或项目' : '搜索任务或项目';
       return '<div class="list-tools">' + projectPicker(s, threads) + '<label class="search">' +
@@ -499,7 +557,8 @@
         placeholder + '" aria-label="' + placeholder + '" value="' + esc(query) + '"></label><div class="segments">' + options.map(([key,label]) =>
         '<button data-act="filter" data-key="' + key + '" aria-pressed="' + (filter === key) + '" class="' +
           (filter === key ? 'chosen' : '') + '">' + label + '</button>').join('') + '</div></div>' +
-        (threads ? '<p class="list-note">' + (filter === 'uncertain' ? '缺少轮次记录或长时间未更新，无法确认结果。' :
+        (threads ? '<p class="list-note">' + (filter === 'recent' ? '按项目显示执行中和近 24 小时结束的对话。点开查看本轮进度和结果。' :
+          filter === 'uncertain' ? '缺少轮次记录或长时间未更新，无法确认结果。' :
           filter === 'failed' ? '仅列出最后一轮失败的对话。项目内其他对话和清单仍独立更新。' :
           '执行中置顶，其余按时间倒序。状态仅指对话的最后一轮，不代表整个项目。') + '</p>' : '') +
         '<div id="results">' + results(s) + '</div>';
@@ -540,8 +599,10 @@
         '<footer>' + (s.snapshot ? '<div class="last">主机更新于 ' + time(s.snapshot.at) + '</div>' : '') +
         help + '</footer></main><nav aria-label="工作台">' + tabs + '</nav></div>';
       const guideOpen = root.querySelector('.guide')?.open;
+      const historyOpen = root.querySelector('.quiet-projects')?.open;
       root.innerHTML = html;
       if (guideOpen) root.querySelector('.guide').open = true;
+      if (historyOpen && root.querySelector('.quiet-projects')) root.querySelector('.quiet-projects').open = true;
       document.body.classList.remove('private');
       if (search && document.getElementById('search')) {
         const input = document.getElementById('search');
@@ -549,23 +610,39 @@
         input.setSelectionRange(...position);
       }
       updateEditor();
+      if (dialog.open && detail) updateThread(s);
     }
 
     function modal(title, body) {
       dialog.innerHTML = '<div class="modalhead"><h2 class="wrap" id="dialog-title">' + esc(title) + '</h2>' +
         button('close','关闭','X','iconbtn') + '</div>' + body;
-      dialog.showModal();
+      if (!dialog.open) dialog.showModal();
+    }
+    function updateThread(s) {
+      if (detail.scope !== s.snapshot?.scopeId) return close();
+      if (!detail.tag) return;
+      const row = s.snapshot.threads.find(t => t.tag === detail.tag);
+      if (!row) return close();
+      if (detail.row === row && detail.online === s.online && detail.writable === writable(s)) return;
+      const scroll = dialog.scrollTop;
+      showThread(row);
+      dialog.scrollTop = scroll;
     }
     function showThread(t) {
       if (!t) return;
       const project = session.projects.get(t.projectId);
+      detail = {tag:t.tag,scope:session.snapshot.scopeId,row:t,online:session.online,writable:writable(session)};
+      const updates = excerpts(t);
+      const missing = !recent(t) && t.projectId ? '历史对话仅显示标题和状态' :
+        session.snapshot.livePreviews ? '本轮暂无可显示的公开文字' : '暂无可显示的摘要';
+      const hint = !t.tag ? '打开时的状态' : !session.online || stale(session) ? '同步暂不可用，显示上次结果' : '随看板自动更新';
       modal(t.title || 'Codex 进度', '<div class="pad">' +
         (project ? '<p class="thread-project">' + icon('Folder',16) + esc(project.name) + '</p>' : '') +
         '<div class="row">' + time(t.at) + pill(t) + '</div>' +
-        '<p>' + esc(t.step || '') + '</p>' + ((t.updates || []).map(u =>
-          '<div class="message">' + time(u.at) + '<p>' + esc(u.text) + '</p></div>').join('') ||
-          blank(t.projectId ? '当前仅同步进度，不含对话正文' : '暂无可显示的摘要','MessagesSquare')) +
-        '<p class="hint">打开时的进度 · 对话状态不会自动勾选清单</p>' +
+        (updates.map(u => '<div class="message"><strong>' +
+          (u.kind === 'result' ? '结果预览' : '公开进度') + '</strong>' + time(u.at) + '<p>' + esc(u.text) + '</p></div>').join('') ||
+          '<p>' + esc(t.step || '') + '</p>' + blank(missing,'MessagesSquare')) +
+        '<p class="hint">' + hint + ' · 对话状态不会自动勾选清单</p>' +
         (project && writable(session) ? button('follow','加入任务清单','Plus','primary wide') : '')+'</div>');
       const follow=dialog.querySelector('[data-act="follow"]');
       if(follow) follow.onclick=()=>{
@@ -616,7 +693,7 @@
       if (target === 'home' || (target === 'tasks' && projectId === undefined)) projectId = null;
       pageNumber = 0;
       page = target;
-      filter = selected || (page === 'tasks' ? 'active' : 'all');
+      filter = selected || (page === 'tasks' ? 'active' : page === 'threads' ? 'recent' : 'all');
       query = '';
       render();
       window.scrollTo(0,0);
@@ -634,7 +711,7 @@
       if (act === 'exit') return login();
       if (act === 'close') return close();
       if (act === 'unlock') return void unlock(target);
-      if (act === 'setup-unlock' || act === 'seal-unlock') return void setupUnlock(act === 'seal-unlock');
+      if (['setup-unlock','seal-unlock','use-existing'].includes(act)) return void setupUnlock(act);
       if (act === 'dismiss-unlock') { clearOffer(); render(); return; }
       if (act === 'forget-unlock' && !session && !unlockRequest) {
         return modal('移除解锁副本？','<div class="pad"><p>请先确认你已备份密串。这里只移除当前入口的密文，保留系统通行密钥和云端配对权限。</p>' +
@@ -655,6 +732,10 @@
       if (paused) return;
       if (act === 'refresh') return void refresh(true);
       if (act === 'running') return go('threads','running');
+      if (act === 'history' && s.snapshot) {
+        projectId = s.snapshot.projects[Number(target.dataset.index)]?.id;
+        filter = 'all'; pageNumber = 0; render(); window.scrollTo(0,0); return;
+      }
       if (act === 'done') return go('tasks','done');
       if (pages.some(item => item[0] === act)) return go(act);
       if (act === 'filter') { filter = target.dataset.key; pageNumber = 0; render(); return; }

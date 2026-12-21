@@ -12,6 +12,8 @@
 .unlock-offer p,#unlock-status{font-size:13px;line-height:1.6;color:var(--muted)}
 .unlock-offer p{margin:0 0 11px;max-width:55ch}
 .unlock-offer .primary{min-height:44px}
+.unlock-offer .textbtn{padding-inline:8px;font-size:13px}
+.unlock-done{display:flex;align-items:center;gap:9px;font-size:14px;line-height:1.5;padding:12px 15px;margin-bottom:15px;border-radius:14px;color:var(--green);background:#e2f5ed}
 #unlock-status:not(:empty){margin-top:8px}
 .login-divider{display:flex;align-items:center;gap:12px;margin:15px 0 18px;font-size:13px;color:var(--muted)}
 .login-divider::before,.login-divider::after{content:"";flex:1;height:1px;background:var(--line)}
@@ -53,6 +55,19 @@ footer{margin-top:22px;padding:0 3px}
 .list-tools .segments button{min-width:0;padding-inline:3px}
 .list-note,.empty-note{color:var(--muted);font-size:13px;line-height:1.6}
 .list-note{margin:0 2px 12px}
+.project-group{margin-bottom:15px}
+.project-group .phead{min-height:56px;padding-block:5px}
+.project-group h2{display:flex;align-items:center;gap:8px;min-width:0;font-size:16px}
+.project-group h2 .ico{color:var(--green);flex:none}
+.project-group h2 span{overflow-wrap:anywhere}
+.project-group .more{flex:none}
+.project-history{flex-direction:row-reverse;padding-right:0}
+.project-group .row time{font-size:13px}
+.convo .excerpt{overflow-wrap:anywhere}
+.excerpt b{font-size:12px;font-weight:650;margin-right:8px;color:var(--green)}
+.message strong{font-size:13px;color:var(--green);margin-right:10px}
+.message time{font-size:12px;color:var(--muted)}
+.quiet-projects summary{padding:14px 4px;margin-bottom:5px;color:var(--green);font-size:14px;cursor:pointer}
 .empty-note{text-align:center;margin:-12px auto 16px;max-width:30em;padding-inline:22px}
 .project-picker,.pager label{position:relative;display:flex;align-items:center;min-width:0}
 .project-picker select,.page-jump{appearance:none;-webkit-appearance:none;height:100%;width:100%;min-width:0;color:var(--green);background:white;border-radius:11px;border:1px solid var(--line);font-size:16px;padding:0 35px 0 40px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;cursor:pointer}
@@ -95,7 +110,7 @@ dialog{max-height:min(88dvh,calc(100dvh - env(safe-area-inset-top) - env(safe-ar
 @media(max-width:710px){
   .list-tools{grid-template-columns:minmax(0,1fr);gap:8px}
   .list-tools .segments button{padding-inline:0}
-  .list-tools .segments button:is([data-key=running],[data-key=uncertain]){flex:1.35}
+  .list-tools .segments button[data-key=running]{flex:1.42}
   .list-tools .segments button[data-key=all]{flex:.85}
   .numbers button{flex-direction:column;align-items:flex-start;flex:1;gap:4px;padding:0 0 0 7%}
   .numbers strong{font-size:clamp(25px,7.7vw,32px)}
@@ -115,4 +130,6 @@ dialog{max-height:min(88dvh,calc(100dvh - env(safe-area-inset-top) - env(safe-ar
   .numbers button{padding-left:4%}
   .sync{gap:5px}
   .loginbody{padding:20px}
+  .list-tools .segments{gap:1px}
+  .list-tools .segments button{font-size:12px}
 }

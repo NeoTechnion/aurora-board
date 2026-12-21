@@ -1,9 +1,9 @@
 'use strict';
 // Cache a fixed public build only. No API, fragment, invitation or user data.
 const base = self.registration.scope;
-const version = 'aurora-public-1.5.0-' + new URL(base).pathname;
-const publicFiles = new Set(['./', 'index.html', 'phone.js?v=15', 'phone.css?v=15', 'style.css',
-  'wire.js?v=15', 'unlock.js?v=15', 'manifest.webmanifest', 'icons.svg', 'mark.svg', 'aurora.svg',
+const version = 'aurora-public-1.6.0-' + new URL(base).pathname;
+const publicFiles = new Set(['./', 'index.html', 'phone.js?v=16', 'phone.css?v=16', 'style.css',
+  'wire.js?v=16', 'unlock.js?v=16', 'manifest.webmanifest', 'icons.svg', 'mark.svg', 'aurora.svg',
   'apple.png', 'icon192.png', 'icon512.png'].map(name => new URL(name, base).href));
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(version);

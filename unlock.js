@@ -7,6 +7,8 @@
     AbortError:'操作已取消',
     NotAllowedError:'验证已取消或未获允许，请重试',
     NotSupportedError:'此浏览器或通行密钥不支持加密解锁，请使用配对密串',
+    NoPrfError:'系统未提供通行密钥加密结果',
+    PlatformError:'请在当前设备上选择本机通行密钥',
     SecurityError:'请在原来的安全站点打开看板并允许本地存储',
     InvalidStateError:'已有本地解锁记录，请先确认是否要移除',
     NotFoundError:'没有本地解锁记录，请使用配对密串',
@@ -14,7 +16,7 @@
     QuotaExceededError:'本地存储空间不足，未保存解锁记录',
     OperationError:'未能验证本地解锁记录，请重试或使用配对密串'
   };
-  let drafts=new WeakSet();
+  let drafts=new WeakMap();
   function failure(name){
     if(!Object.hasOwn(messages,name))name='OperationError';
     const error=new Error(messages[name]);
@@ -51,9 +53,18 @@
   }
   function credentialId(cred){
     const raw=new Uint8Array(cred?.rawId);
-    if(!raw.length||raw.length>1023||cred.authenticatorAttachment==='cross-platform')
-      throw failure('NotSupportedError');
+    if(cred?.authenticatorAttachment==='cross-platform')throw failure('PlatformError');
+    if(!raw.length||raw.length>1023)throw failure('DataError');
     return encode(raw);
+  }
+  function verified(data){
+    const auth=new Uint8Array(data);
+    return auth.length>=37&&(auth[32]&5)===5;
+  }
+  async function importResult(output,usage){
+    if(output?.byteLength!==32)throw failure('NoPrfError');
+    try{return await crypto.subtle.importKey('raw',output,'AES-GCM',false,[usage]);}
+    finally{new Uint8Array(output).fill(0);}
   }
   async function begin(signal){
     try{
@@ -66,32 +77,45 @@
         user:{id:random(32),name:'Aurora Guard',displayName:'Aurora 看板本地解锁'},
         pubKeyCredParams:[{type:'public-key',alg:-7}],
         authenticatorSelection:{authenticatorAttachment:'platform',residentKey:'required',userVerification:'required'},
-        timeout:60000,attestation:'none',extensions:{prf:{}}
+        timeout:60000,attestation:'none',extensions:{prf:{eval:{first:salt}}}
       }});
       check(signal);
-      if(cred?.getClientExtensionResults?.()?.prf?.enabled!==true)throw failure('NotSupportedError');
+      const prf=cred?.getClientExtensionResults?.()?.prf;
       const draft=Object.freeze({credentialId:credentialId(cred),salt:encode(salt)});
-      drafts.add(draft);
+      // Some providers return the result at registration. Others require
+      // a second assertion. Never persist a half-complete registration.
+      const key=prf?.results?.first && verified(cred.response.getAuthenticatorData?.()) ?
+        await importResult(prf.results.first,'encrypt') : null;
+      drafts.set(draft,key);
       return draft;
     }catch(error){throw failure(error?.name);}
   }
-  // Creation alone does not guarantee that PRF evaluation is available.
-  // Always obtain a fresh, user-verified assertion on the second button tap.
-  async function keyFor(record,signal,usage){
-    const id=decode(record.credentialId,1,1023),first=decode(record.salt,32);
+  async function assertKey(record,signal,usage){
+    const first=decode(record.salt,32);
+    const allow=record.credentialId ?
+      {allowCredentials:[{type:'public-key',id:decode(record.credentialId,1,1023),transports:['internal']}]} : {};
     const cred=await navigator.credentials.get({signal,publicKey:{
-      challenge:random(32),timeout:60000,userVerification:'required',
-      allowCredentials:[{type:'public-key',id,transports:['internal']}],
+      challenge:random(32),timeout:60000,userVerification:'required',...allow,
       extensions:{prf:{eval:{first}}}
     }});
     check(signal);
-    const auth=new Uint8Array(cred?.response?.authenticatorData);
-    // WebAuthn UP (presence) and UV (verification) must both be set.
-    if(credentialId(cred)!==record.credentialId||auth.length<37||(auth[32]&5)!==5)throw failure('OperationError');
+    const id=credentialId(cred);
+    if((record.credentialId && id!==record.credentialId)||!verified(cred.response?.authenticatorData))throw failure('OperationError');
+    if(!record.credentialId && cred.response?.userHandle?.byteLength!==32)throw failure('NotFoundError');
     const output=cred.getClientExtensionResults?.()?.prf?.results?.first;
-    if(output?.byteLength!==32)throw failure('NotSupportedError');
-    try{return await crypto.subtle.importKey('raw',output,'AES-GCM',false,[usage]);}
-    finally{new Uint8Array(output).fill(0);}
+    return {key:await importResult(output,usage),credentialId:id};
+  }
+  // Re-bind an existing discoverable passkey after the user has manually
+  // connected. This never retrieves a pairing secret from a passkey alone.
+  async function existing(signal){
+    try {
+      check(signal);requireEmpty();
+      const salt=encode(random(32));
+      const {credentialId,key}=await assertKey({salt},signal,'encrypt');
+      const draft=Object.freeze({credentialId,salt});
+      drafts.set(draft,key);
+      return draft;
+    }catch(error){throw failure(error?.name);}
   }
   function params(record,iv){
     const context=JSON.stringify([storeKey,location.origin,record.credentialId,record.salt]);
@@ -102,7 +126,7 @@
     try{
       check(signal);requireEmpty();
       if(!drafts.has(draft)||typeof code!=='string'||!code.length||code.length>1024)throw failure('DataError');
-      const key=await keyFor(draft,signal,'encrypt');
+      const key=drafts.get(draft)||(await assertKey(draft,signal,'encrypt')).key;
       check(signal);
       const iv=random(12);
       bytes=new TextEncoder().encode(code);
@@ -132,7 +156,7 @@
       const record=JSON.parse(raw);
       if(record?.v!==1)throw failure('DataError');
       const iv=decode(record.iv,12),box=decode(record.box,17,4112);
-      const key=await keyFor(record,signal,'decrypt');
+      const {key}=await assertKey(record,signal,'decrypt');
       check(signal);
       bytes=new Uint8Array(await crypto.subtle.decrypt(params(record,iv),key,box));
       check(signal);
@@ -142,8 +166,8 @@
     finally{bytes?.fill(0);}
   }
   function forget(){
-    drafts=new WeakSet();
+    drafts=new WeakMap();
     try{localStorage.removeItem(storeKey);}catch(error){throw failure(error?.name);}
   }
-  window.AuroraUnlock=Object.freeze({available,saved,begin,save,open,forget});
+  window.AuroraUnlock=Object.freeze({available,saved,begin,existing,save,open,forget});
 })();
