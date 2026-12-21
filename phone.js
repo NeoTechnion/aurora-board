@@ -4,6 +4,7 @@
   function takeFragment() {
     const hash = location.hash;
     if (hash || location.search) history.replaceState(null, '', location.pathname);
+    if (/^#enroll=\d{12}$/.test(hash)) return {pin:hash.slice(8)};
     if (!hash.startsWith('#join=')) return '';
     try { return decodeURIComponent(hash.slice(6)).trim(); } catch { return ''; }
   }
@@ -34,7 +35,8 @@
     let session = null, generation = 0, idleAt = Date.now(), paused = false, hidden = document.hidden;
     let page = 'home', filter = '', query = '', timer, flashTimer, edit = null;
     const pageSize = 40;
-    let pageNumber = 0, projectId = null;
+    let pageNumber = 0, projectId = null, enrollment = null;
+    const welcome = '<main class="welcome"><section><div class="loginart"><img src="./mark.svg" alt="" width="46" height="46">Aurora</div>';
 
     function flash(message) {
       clearTimeout(flashTimer);
@@ -49,17 +51,27 @@
     }
     function login(reason = '') {
       generation++;
+      const previous = enrollment;
+      enrollment = null;
+      if (previous) {
+        previous.ticket = null;
+        previous.code = '';
+        previous.request?.abort();
+        clearTimeout(previous.timeout);
+      }
       clearTimeout(timer);
       close();
       initial = ''; session = null; paused = false; page = 'home'; query = ''; filter = '';
       pageNumber = 0; projectId = null;
       toast.hidden = true; toast.textContent = '';
-      root.innerHTML = '<main class="welcome"><section><div class="loginart"><img src="./mark.svg" alt="" width="46" height="46">Aurora</div>' +
+      root.innerHTML = welcome +
         '<div class="loginbody"><h1>随身工作台</h1><p>查看 Codex 脱敏进度，随时更新任务清单。</p>' +
+        button('enroll','免扫码配对','Smartphone','primary wide') +
+        '<div class="login-divider">已有配对密串</div>' +
         '<form id="signin" autocomplete="off"><label for="code">配对密串</label>' +
         '<input id="code" required type="password" maxlength="300" spellcheck="false" autocorrect="off" autocapitalize="none" autocomplete="off" placeholder="粘贴电脑提供的密串">' +
         '<small>请保存到自己的密码管理器，切勿分享。</small>' +
-        '<button type="submit" class="btn primary wide">' + icon('KeyRound') + '连接工作台</button>' +
+        '<button type="submit" class="btn wide">' + icon('KeyRound') + '连接工作台</button>' +
         '<div class="err" role="alert">' + esc(reason) + '</div></form>' + help + '</div></section></main>';
       document.getElementById('signin').onsubmit = event => {
         event.preventDefault();
@@ -68,6 +80,120 @@
         input.value = '';
         if (value) void connect(value);
       };
+    }
+    function enrollView(title, content) {
+      root.innerHTML = welcome + '<div class="loginbody enrollment"><h1>' + esc(title) + '</h1>' +
+        content + '<div id="enroll-status" role="status" aria-live="polite"></div>' +
+        button('exit',enrollment?.code ? '清除页面密串并返回登录' : '取消配对','','wide textbtn') + '</div></section></main>';
+    }
+    function feedback(text, ok = false) {
+      const status = document.getElementById('enroll-status');
+      if (!status) return;
+      status.className = ok ? 'enroll-ok' : 'err';
+      status.textContent = text;
+    }
+    function isCurrent(e) {
+      if (!e || enrollment !== e) return false;
+      if (!e.until) return true;
+      const remaining = Math.ceil((e.until - Date.now()) / 1000);
+      if (remaining <= 0) {
+        login(e.code ? '90 秒已到，页面中的密串已清除。请使用已保存的密串登录，或重新配对。' :
+          '本次配对已过期。请回到原 Codex 对话索取新的申请码。');
+        return false;
+      }
+      const clock = document.getElementById('enroll-time');
+      if (clock) clock.textContent = Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2,'0');
+      return true;
+    }
+    function enroll(pin = '') {
+      login();
+      idleAt = Date.now();
+      const e = enrollment = {ticket:null, code:'', until:0, request:null};
+      enrollView('免扫码配对',
+        '<p>请先在你自己的 Codex 对话中索取 12 位一次性申请码。配对时需要回到同一对话确认。</p>' +
+        '<form id="enroll-form" autocomplete="off"><label for="pin">一次性申请码</label>' +
+        '<input id="pin" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" required ' +
+        'autocorrect="off" autocapitalize="none" placeholder="0000 0000 0000" aria-describedby="enroll-status">' +
+        '<button class="btn wide primary" type="submit">' + icon('ArrowRight') + '发起配对</button></form>');
+      const input = document.getElementById('pin');
+      input.value = pin;
+      document.getElementById('enroll-form').onsubmit = event => {
+        event.preventDefault();
+        const digits = input.value.replace(/\s/g,'');
+        if (!/^\d{12}$/.test(digits)) return feedback('请输入完整的 12 位数字申请码，可带空格。');
+        if (!window.isSecureContext || !window.AuroraEnroll?.claim) return feedback('配对服务尚未就绪，请核对网址并刷新页面。');
+        input.value = '';
+        void requestPair(e,digits);
+      };
+    }
+    async function requestPair(e, pin) {
+      if (!isCurrent(e) || hidden || e.request || e.code) return;
+      const claiming = !e.ticket;
+      if (claiming && !pin) return;
+      const submit = root.querySelector(claiming ? '#enroll-form button' : '[data-act="take"]');
+      const controller = e.request = new AbortController();
+      const input = document.getElementById('pin');
+      if (input) input.disabled = true;
+      submit.disabled = true;
+      feedback(claiming ? '正在发起配对…' : '正在核对批准结果…',true);
+      e.timeout = setTimeout(() => controller.abort(), 20000);
+      try {
+        if (claiming) {
+          const ticket = await window.AuroraEnroll.claim(pin, controller.signal);
+          if (!isCurrent(e)) return;
+          if (controller.signal.aborted || !Number.isSafeInteger(ticket?.until) || ticket.until <= 0 ||
+              typeof ticket.fingerprint !== 'string' || !ticket.fingerprint || typeof ticket.take !== 'function') throw Error();
+          e.ticket = ticket;
+          e.until = ticket.until;
+          if (!isCurrent(e)) return;
+          enrollView('确认手机核对码',
+            '<p>保留本页，切回刚才索取申请码的 Codex 对话。只在原对话中输入下面这组核对码。</p>' +
+            '<div class="pair-proof"><small>手机核对码</small><strong id="fingerprint" dir="ltr"></strong>' +
+            '<small>剩余 <span id="enroll-time"></span></small></div>' +
+            '<p>不要发送密码或长期密串。等原对话确认批准后，回到本页点击下方按钮。</p>' +
+            button('take','我已确认，连接','Check','primary wide'));
+          document.getElementById('fingerprint').textContent = ticket.fingerprint;
+        } else {
+          const code = await e.ticket.take(controller.signal);
+          if (!isCurrent(e)) return;
+          if (controller.signal.aborted) throw Error();
+          if (code === null) return feedback('尚未收到批准。请在原 Codex 对话确认后，再点一次“我已确认，连接”。');
+          if (typeof code !== 'string' || !code.trim()) throw Error();
+          e.ticket = null;
+          e.code = code;
+          e.until = Date.now() + 90000;
+          enrollView('配对成功',
+            '<p>现在可以进入工作台。下次登录需要配对密串，建议先保存到自己的密码管理器。</p>' +
+            '<div class="pair-proof"><small>页面中的密串将在 <span id="enroll-time"></span> 后清除</small></div>' +
+            button('enter','进入工作台','ArrowRight','primary wide') +
+            button('copy-code','复制密串','ClipboardCopy','wide') +
+            '<small>密串可用于查看进度和修改清单。复制后会留在系统剪贴板中，请勿发送给他人或粘贴到对话里。</small>');
+        }
+        isCurrent(e);
+      } catch {
+        if (isCurrent(e)) feedback(controller.signal.aborted ? '请求超时，请检查网络后重试。' :
+          claiming ? '配对申请未成功。请检查网络和申请码，如已过期请索取新码。' :
+            '暂时无法取回批准结果。请检查网络后再点一次，过期后需重新配对。');
+      } finally {
+        clearTimeout(e.timeout);
+        e.request = null;
+        submit.disabled = false;
+        if (input) input.disabled = false;
+      }
+    }
+    async function copyCode(e) {
+      if (!isCurrent(e) || hidden || !e.code) return;
+      try {
+        await navigator.clipboard.writeText(e.code);
+        if (isCurrent(e)) feedback('已复制。请立即粘贴到自己的密码管理器，保存后清除剪贴板内容。',true);
+      } catch {
+        if (isCurrent(e)) feedback('未能复制，请检查浏览器的剪贴板权限。');
+      }
+    }
+    function openEntry(value) {
+      if (value?.pin) enroll(value.pin);
+      else if (value) void connect(value);
+      else login();
     }
     async function connect(value) {
       login();
@@ -420,6 +546,10 @@
       const act = target.dataset.act;
       if (act === 'exit') return login();
       if (act === 'close') return close();
+      if (act === 'enroll') return enroll();
+      if (act === 'take') return void requestPair(enrollment);
+      if (act === 'copy-code') return void copyCode(enrollment);
+      if (act === 'enter' && isCurrent(enrollment) && enrollment.code) return void connect(enrollment.code);
       const s = session;
       if (!s) return;
       if (act === 'resume') return resume();
@@ -464,6 +594,7 @@
       session.online = false;
     }
     function checkIdle() {
+      if (enrollment?.until) { isCurrent(enrollment); return; }
       const elapsed = Date.now() - idleAt;
       if (elapsed >= 900000 && (session || !document.getElementById('code') || document.getElementById('code').value)) {
         login('闲置 15 分钟，已自动退出。');
@@ -496,10 +627,10 @@
       else document.body.classList.remove('private');
     }
     document.addEventListener('visibilitychange', visibility);
-    window.addEventListener('pagehide', () => {
+    window.addEventListener('pagehide', event => {
       hidden = true;
       document.body.classList.add('private');
-      login();
+      if (!event.persisted || !enrollment?.ticket) login();
     });
     window.addEventListener('pageshow', event => { if (event.persisted) visibility(); });
     window.addEventListener('offline', () => {
@@ -518,11 +649,10 @@
     setInterval(checkIdle, 1000);
     window.addEventListener('hashchange', () => {
       const value = takeFragment();
-      if (value && !session) void connect(value);
+      if (value && !session) openEntry(value);
     });
     if (hidden) document.body.classList.add('private');
-    if (initial) void connect(initial);
-    else login();
+    openEntry(initial);
     if ('serviceWorker' in navigator && window.isSecureContext) {
       navigator.serviceWorker.register('./sw.js', {scope:'./', updateViaCache:'none'}).catch(() => {});
     }

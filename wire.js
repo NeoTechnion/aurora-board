@@ -98,6 +98,61 @@
       }
     };
   }
-  if(typeof module==='object'&&module.exports)module.exports={codec,call,endpoint};
-  else root.AuroraWire=Object.freeze({connect});
+  const label=(ref,n)=>bytes.encode('aurora.enroll.v1/'+ref+'/'+n);
+  async function fingerprint(ref,n){
+    const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',label(ref,n)));
+    return Array.from(hash.slice(0,6),x=>x.toString(16).padStart(2,'0')).join('').toUpperCase().match(/.{4}/g).join('-');
+  }
+  async function claim(pin,signal){
+    const ref=document.querySelector('meta[name="aurora-relay"]')?.content;
+    if(!/^[a-z0-9]{20}$/.test(ref)||!/^\d{12}$/.test(pin)||!globalThis.isSecureContext||!crypto.subtle)
+      throw Error('请用 Safari 打开正式地址，核对申请码');
+    // The private key never leaves this page. No export, persistence or URL.
+    const pair=await crypto.subtle.generateKey({name:'RSA-OAEP',hash:'SHA-256',modulusLength:3072,
+      publicExponent:new Uint8Array([1,0,1])},false,['encrypt','decrypt']);
+    const {n}=await crypto.subtle.exportKey('jwk',pair.publicKey);
+    if(!/^[\w-]{512}$/.test(n))throw Error('无法生成手机密钥');
+    const ticket=encode(crypto.getRandomValues(new Uint8Array(32)));
+    const url='https://'+ref+'.supabase.co/functions/v1/aurora-enroll';
+    async function post(payload,abortSignal){
+      const controller=new AbortController();
+      const cancel=()=>controller.abort();
+      if(abortSignal?.aborted)cancel();
+      abortSignal?.addEventListener('abort',cancel,{once:true});
+      const timeout=setTimeout(cancel,16000);
+      try{
+        const res=await fetch(url,{method:'POST',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',
+          headers:{'Content-Type':'application/json'},redirect:'error',body:JSON.stringify({ticket,payload}),signal:controller.signal});
+        if(!res.ok||!res.headers.get('content-type')?.includes('application/json'))throw Error('配对未通过');
+        const body=await res.text();
+        if(body.length>1600)throw Error('响应格式错误');
+        return JSON.parse(body);
+      }finally{clearTimeout(timeout);abortSignal?.removeEventListener('abort',cancel);}
+    }
+    const opened=await post({op:'claim',pin,modulus:n},signal);
+    if(!opened.ok||!Number.isSafeInteger(opened.until))throw Error('申请未确认');
+    let used=false,waiting=false;
+    return {fingerprint:await fingerprint(ref,n),until:opened.until,async take(abortSignal){
+      if(used||waiting||Date.now()>=opened.until)throw Error('申请已失效');
+      waiting=true;
+      try {
+        const reply=await post({op:'take'},abortSignal);
+        if(reply.state==='claimed')return null;
+        if(reply.state!=='approved'||!/^[\w-]{512}$/.test(reply.box))throw Error('尚未确认');
+        used=true;
+        const data=await crypto.subtle.decrypt({name:'RSA-OAEP',label:label(ref,n)},pair.privateKey,decode(reply.box));
+        const text=new TextDecoder('utf-8',{fatal:true}).decode(data);
+        const parts=text.split('.');
+        if(parts.length!==4||parts[2]!==ref)throw Error('目标不符');
+        endpoint(ref,parts[3]);
+        await codec(parts.slice(0,2).join('.'));
+        return text;
+      }finally{waiting=false;}
+    }};
+  }
+  if(typeof module==='object'&&module.exports)module.exports={codec,call,endpoint,fingerprint,label};
+  else {
+    root.AuroraWire=Object.freeze({connect});
+    root.AuroraEnroll=Object.freeze({claim});
+  }
 })(globalThis);
