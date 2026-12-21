@@ -23,6 +23,28 @@ footer{margin-top:22px;padding:0 3px}
 .numbers button:first-child{padding-left:0;border:none}
 .numbers button:last-child{padding-right:0}
 .moving,.message p{overflow-wrap:anywhere}
+.source>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.thread-project .ico{margin-right:7px}
+.list-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.list-tools .search,.project-picker{height:46px;min-width:0}
+.list-tools .segments{grid-column:1/-1}
+.list-tools .segments button{min-width:0;padding-inline:3px}
+.list-note,.empty-note{color:var(--muted);font-size:13px;line-height:1.6}
+.list-note{margin:0 2px 12px}
+.empty-note{text-align:center;margin:-12px auto 16px;max-width:30em;padding-inline:22px}
+.project-picker,.pager label{position:relative;display:flex;align-items:center;min-width:0}
+.project-picker select,.page-jump{appearance:none;-webkit-appearance:none;height:100%;width:100%;min-width:0;color:var(--green);background:white;border-radius:11px;border:1px solid var(--line);font-size:16px;padding:0 35px 0 40px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;cursor:pointer}
+.project-picker .ico,.pager label .ico{position:absolute;pointer-events:none;color:var(--green);right:12px}
+.project-picker .ico:first-child{left:13px}
+.pager{display:flex;justify-content:space-between;gap:4px;align-items:center;padding:5px 14px;font-size:14px;color:var(--green);border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.pager button{display:flex;align-items:center;gap:4px;min-height:44px}
+.pager button:disabled{opacity:.42;cursor:default}
+.pager label{height:44px}
+.page-jump{font-size:16px;padding:0 28px 0 10px;text-align:center;border:0;background:var(--soft);font-variant-numeric:tabular-nums}
+.pager label .ico{right:8px}
+.pager+.convo{border-top:1px solid var(--line)}
+.btn.reset-filter{display:flex;margin:-14px auto 10px}
+#results{scroll-margin-top:calc(10px + env(safe-area-inset-top))}
 .point{background:var(--green)}
 .task .cb{width:21px;height:21px;margin-top:2px}
 .cb:before{inset:-12px}
@@ -49,6 +71,10 @@ dialog{max-height:min(88dvh,calc(100dvh - env(safe-area-inset-top) - env(safe-ar
   .task{padding-right:9px}
 }
 @media(max-width:710px){
+  .list-tools{grid-template-columns:minmax(0,1fr);gap:8px}
+  .list-tools .segments button{padding-inline:0}
+  .list-tools .segments button[data-key=completed]{flex:1.25}
+  .list-tools .segments button[data-key=all]{flex:.85}
   .numbers button{flex-direction:column;align-items:flex-start;flex:1;gap:4px;padding:0 0 0 7%}
   .numbers strong{font-size:clamp(25px,7.7vw,32px)}
   .hero{padding-inline:19px}
@@ -61,6 +87,8 @@ dialog{max-height:min(88dvh,calc(100dvh - env(safe-area-inset-top) - env(safe-ar
   .workspace header{margin-bottom:12px}
 }
 @media(max-width:355px){
+  .pager{font-size:13px;padding-inline:8px}
+  .pager button{gap:2px}
   .workspace{padding-inline:11px}
   .numbers button{padding-left:4%}
   .sync{gap:5px}

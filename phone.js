@@ -33,6 +33,8 @@
       '<p>可缓存公开界面，任务与进度需要联网。出发前请从主屏幕打开一次，确认登录和同步正常。</p></details>';
     let session = null, generation = 0, idleAt = Date.now(), paused = false, hidden = document.hidden;
     let page = 'home', filter = '', query = '', timer, flashTimer, edit = null;
+    const pageSize = 40;
+    let pageNumber = 0, projectId = null;
 
     function flash(message) {
       clearTimeout(flashTimer);
@@ -50,6 +52,7 @@
       clearTimeout(timer);
       close();
       initial = ''; session = null; paused = false; page = 'home'; query = ''; filter = '';
+      pageNumber = 0; projectId = null;
       toast.hidden = true; toast.textContent = '';
       root.innerHTML = '<main class="welcome"><section><div class="loginart"><img src="./mark.svg" alt="" width="46" height="46">Aurora</div>' +
         '<div class="loginbody"><h1>随身工作台</h1><p>查看 Codex 脱敏进度，随时更新任务清单。</p>' +
@@ -123,6 +126,16 @@
               !snap.projects.every(p => Array.isArray(p.tasks))) throw new Error();
           s.snapshot = snap;
           s.version = result.version;
+          s.projects = new Map(snap.projects.map(p => [p.id, p]));
+          s.counts = new Map();
+          for (const t of snap.threads) {
+            const id = s.projects.has(t.projectId) ? t.projectId : undefined;
+            s.counts.set(id, (s.counts.get(id) || 0) + 1);
+          }
+          if (projectId !== null && !s.projects.has(projectId) &&
+              !(projectId === undefined && s.counts.has(undefined))) {
+            projectId = null; pageNumber = 0;
+          }
           s.tasks = snap.projects.flatMap(p => p.tasks.map(t => ({...t, project:p})))
             .sort((a,b) => Number(a.state === 'done') - Number(b.state === 'done') ||
               Number(b.state === 'doing') - Number(a.state === 'doing') || Date.parse(b.at) - Date.parse(a.at));
@@ -181,8 +194,10 @@
     }
     function threadRow(t) {
       const index = session.snapshot.threads.indexOf(t);
+      const project = session.projects.get(t.projectId);
       return '<button type="button" class="convo" data-act="thread" data-index="' + index + '"><div class="row">' +
-        '<span class="source">' + icon('MessagesSquare', 15) + 'Codex</span><span class="dotsep">·</span>' + time(t.at) + pill(t) +
+        '<span class="source">' + icon(project ? 'Folder' : 'MessagesSquare', 15) + '<span>' +
+        esc(project?.name || 'Codex') + '</span></span><span class="dotsep">·</span>' + time(t.at) + pill(t) +
         '</div><h3>' + esc(t.title || '未命名对话') + '</h3>' +
         (t.updates?.length ? '<p>' + esc(t.updates[0].text) + '</p>' : '') +
         (t.status === 'running' && t.step ? '<div class="moving">' + icon('Activity', 15) + esc(t.step) + '</div>' : '') + '</button>';
@@ -200,6 +215,10 @@
     function panel(title, extra, html) {
       return '<section class="panel"><div class="phead"><h2>' + title + '</h2><div class="more">' + extra + '</div></div>' + html + '</section>';
     }
+    function emptyTasks() {
+      return blank('清单里还没有任务','ListChecks') +
+        '<p class="empty-note">Codex 对话显示在「进度」里。需要跟进的事项可以手动添加到清单。</p>';
+    }
     function home(s) {
       const threads = s.snapshot.threads, running = threads.filter(t => t.status === 'running');
       const todo = s.tasks.filter(t => t.state !== 'done');
@@ -209,39 +228,74 @@
       return '<section class="hero"><div class="kicker">' + icon('Activity', 17) + '最近进展</div><div class="numbers">' +
         counts.map(([act,n,label]) => '<button data-act="' + act + '"><strong>' + n + '</strong><span>' + label + '</span></button>').join('') +
         '</div></section><div class="columns">' +
-        panel('Codex 进度', navButton('threads','查看全部'), cards.map(threadRow).join('') || blank('暂无进度','MessagesSquare')) +
+        panel('Codex 进度 <span class="count">' + threads.length + '</span>', navButton('threads','查看全部'), cards.map(threadRow).join('') || blank('暂无进度','MessagesSquare')) +
         panel('任务清单 <span class="count">' + todo.length + '</span>', navButton('tasks','查看全部'),
-          (todo.slice(0,5).map(taskRow).join('') || blank('暂无待办任务','CircleCheckBig')) +
+          (todo.slice(0,5).map(taskRow).join('') || (s.tasks.length ? blank('暂无待办任务','CircleCheckBig') : emptyTasks())) +
           (writable(s) ? button('add','添加任务','Plus','textbtn addline') : '')) + '</div>';
     }
+    function projectPicker(s, threads) {
+      const unit = threads ? ' 条对话' : ' 项任务';
+      const option = (id, value, name, count) => '<option value="' + value + '"' +
+        (projectId === id ? ' selected' : '') + '>' + esc(name) + ' · ' + count + unit + '</option>';
+      return '<label class="project-picker">' + icon('Folder',17) +
+        '<select id="projectFilter" aria-label="按项目筛选">' +
+        option(null,'all','所有项目', threads ? s.snapshot.threads.length : s.tasks.length) +
+        s.snapshot.projects.map((p,i) => option(p.id,i,p.name,threads ? s.counts.get(p.id) || 0 : p.tasks.length)).join('') +
+        (threads && s.counts.has(undefined) ? option(undefined,'other','未归类',s.counts.get(undefined)) : '') +
+        '</select>' + icon('ChevronDown',16) + '</label>';
+    }
+    function pager(total) {
+      const n = Math.ceil(total / pageSize);
+      if (n < 2) return '';
+      const jump = Array.from({length:n}, (_,i) => '<option value="' + i + '"' +
+        (pageNumber === i ? ' selected' : '') + '>' + (i+1) + ' / ' + n + ' 页</option>').join('');
+      return '<div class="pager"><button data-act="previous"' + (!pageNumber ? ' disabled' : '') + '>' +
+        icon('ChevronLeft',16) + '上一页</button><label><select aria-label="跳至页码" class="page-jump">' +
+        jump + '</select>' + icon('ChevronDown',15) + '</label><button data-act="next"' +
+        (pageNumber === n-1 ? ' disabled' : '') + '>下一页' + icon('ChevronRight',16) + '</button></div>';
+    }
     function results(s) {
-      const match = (...parts) => parts.join(' ').toLowerCase().includes(query.trim().toLowerCase());
-      if (page === 'threads') {
-        const threads = s.snapshot.threads.filter(t => (filter === 'all' || filter === t.status ||
+      const threads = page === 'threads', needle = query.trim().toLowerCase();
+      const match = part => String(part || '').toLowerCase().includes(needle);
+      const rows = threads ? s.snapshot.threads.filter(t => {
+        const project = s.projects.get(t.projectId);
+        return (projectId === null || projectId === project?.id) &&
+          (filter === 'all' || filter === t.status || (filter === 'active' && ['running','failed','interrupted'].includes(t.status)) ||
           (filter === 'attention' && !['running','completed'].includes(t.status))) &&
-          match(t.title, t.step, ...(t.updates || []).map(u => u.text)));
-        return '<div class="panel threadlist">' + (threads.map(threadRow).join('') || blank('暂无匹配进度','MessagesSquare')) + '</div>';
-      }
-      const tasks = s.tasks.filter(t => (filter === 'all' || filter === t.state ||
-        (filter === 'active' && t.state !== 'done')) && match(t.title,t.project.name));
-      return panel('任务 <span class="count">' + tasks.length + '</span>',
-        writable(s) ? button('add','新任务','Plus','textbtn') : '',
-        tasks.map(taskRow).join('') || blank('暂无匹配任务', 'ListChecks'));
+          (!needle || match(project?.name) || match(t.title) || match(t.step) || t.updates?.some(u => match(u.text)));
+      }) : s.tasks.filter(t => (projectId === null || t.project.id === projectId) &&
+        (filter === 'all' || filter === t.state || (filter === 'active' && t.state !== 'done')) &&
+        (!needle || match(t.title) || match(t.project.name)));
+      pageNumber = Math.max(0, Math.min(pageNumber, Math.ceil(rows.length / pageSize)-1));
+      const from = pageNumber * pageSize, to = Math.min(from + pageSize, rows.length);
+      const slice = rows.slice(from,to).map(threads ? threadRow : taskRow).join('');
+      const count = rows.length > pageSize ? (from+1) + '–' + to + ' / ' + rows.length : rows.length;
+      const stats = '<span class="count" role="status">' + count + '</span>';
+      const controls = pager(rows.length);
+      const empty = !threads && !needle && !(s.projects.get(projectId)?.tasks || s.tasks).length ?
+        emptyTasks() : blank(threads ? '暂无匹配对话' : '暂无匹配任务',threads ? 'MessagesSquare' : 'ListChecks') +
+          button('clear','清除筛选','','textbtn reset-filter');
+      return panel((threads ? '对话 ' : '任务 ') + stats,
+        !threads && writable(s) ? button('add','新任务','Plus','textbtn') : '',
+        controls + (slice || empty) + controls);
     }
     function list(s) {
       const threads = page === 'threads';
-      const options = threads ? [['all','全部'],['running','执行中'],['completed','本轮完成'],['attention','需关注']] :
+      const options = threads ? [['all','全部'],['active','未完成'],['running','执行中'],['completed','本轮完成'],['attention','需关注']] :
         [['active','未完成'],['doing','进行中'],['done','已完成'],['all','全部']];
-      const placeholder = threads ? '搜索进度' : '搜索任务或项目';
-      return '<div class="tools"><div class="segments">' + options.map(([key,label]) =>
+      const placeholder = threads ? '搜索对话标题或项目' : '搜索任务或项目';
+      return '<div class="list-tools">' + projectPicker(s, threads) + '<label class="search">' +
+        icon('Search',17) + '<input type="search" id="search" autocomplete="off" spellcheck="false" placeholder="' +
+        placeholder + '" aria-label="' + placeholder + '" value="' + esc(query) + '"></label><div class="segments">' + options.map(([key,label]) =>
         '<button data-act="filter" data-key="' + key + '" aria-pressed="' + (filter === key) + '" class="' +
-          (filter === key ? 'chosen' : '') + '">' + label + '</button>').join('') + '</div><label class="search">' +
-          icon('Search',17) + '<input type="search" id="search" autocomplete="off" spellcheck="false" placeholder="' +
-          placeholder + '" aria-label="' + placeholder + '" value="' + esc(query) + '"></label></div><div id="results">' + results(s) + '</div>';
+          (filter === key ? 'chosen' : '') + '">' + label + '</button>').join('') + '</div></div>' +
+        (threads ? '<p class="list-note">本轮完成仅指对话。未完成包括执行中、失败和中断。暂无状态或待核实的对话可在「需关注」查看。</p>' : '') +
+        '<div id="results">' + results(s) + '</div>';
     }
     function notice(s) {
       const warnings = [];
       if (s.snapshot?.demo) warnings.push('演示数据');
+      if (s.snapshot?.more) warnings.push('当前浏览器仅能显示前 40 条进度，请更新 Safari 以查看全部。');
       if (!s.online) warnings.push('未能同步，请核对网络和密串。暂时只读。');
       else if (s.snapshot && stale(s)) warnings.push('主机进度已过期，请检查电脑是否在线。暂时只读。');
       else if (s.snapshot) {
@@ -291,11 +345,21 @@
     }
     function showThread(t) {
       if (!t) return;
-      modal(t.title || 'Codex 进度', '<div class="pad"><div class="row">' + time(t.at) + pill(t) + '</div>' +
+      const project = session.projects.get(t.projectId);
+      modal(t.title || 'Codex 进度', '<div class="pad">' +
+        (project ? '<p class="thread-project">' + icon('Folder',16) + esc(project.name) + '</p>' : '') +
+        '<div class="row">' + time(t.at) + pill(t) + '</div>' +
         '<p>' + esc(t.step || '') + '</p>' + ((t.updates || []).map(u =>
           '<div class="message">' + time(u.at) + '<p>' + esc(u.text) + '</p></div>').join('') ||
           blank('暂无可显示的摘要','MessagesSquare')) +
-        '<p class="hint">脱敏摘要 · 打开时的进度</p></div>');
+        '<p class="hint">打开时的进度 · 对话状态不会自动勾选清单</p>' +
+        (project && writable(session) ? button('follow','加入任务清单','Plus','primary wide') : '')+'</div>');
+      const follow=dialog.querySelector('[data-act="follow"]');
+      if(follow) follow.onclick=()=>{
+        if(!writable(session)||!session.projects.has(project.id))return flash('请刷新后重试');
+        close();
+        editor(null,t);
+      };
     }
     function updateEditor() {
       if (!edit || !dialog.open) return;
@@ -305,17 +369,18 @@
       dialog.querySelector('.err').textContent = text;
       dialog.querySelector('[type=submit]').disabled = Boolean(text);
     }
-    function editor(task) {
+    function editor(task, thread) {
       const s = session;
       if (!writable(s)) return;
       edit = {version:s.snapshot.version,scopeId:s.snapshot.scopeId};
       const projects = task ? [task.project] : s.snapshot.projects;
-      const projectOptions = projects.map((p,i) => '<option value="' + i + '">' + esc(p.name) + '</option>').join('');
+      const projectOptions = projects.map((p,i) => '<option value="' + i + '"' +
+        (p.id === (thread?.projectId ?? projectId) ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('');
       const states = Object.entries(taskNames).map(([key,name]) =>
         '<option value="' + key + '"' + (task?.state === key ? ' selected' : '') + '>' + name + '</option>').join('');
       modal(task ? '编辑任务' : '新任务', '<form autocomplete="off">' +
         '<label>任务内容<input name="title" autofocus maxlength="120" required placeholder="接下来要做什么？" autocorrect="off" spellcheck="false" value="' +
-        esc(task?.title) + '"></label><label>所属项目<select name="project"' + (task ? ' disabled' : '') + '>' +
+        esc(task?.title ?? thread?.title) + '"></label><label>所属项目<select name="project"' + (task ? ' disabled' : '') + '>' +
         projectOptions + '</select></label><label>状态<select name="state">' + states + '</select></label>' +
         '<div class="err" role="alert"></div><button type="submit" class="btn primary wide">提交修改</button></form>');
       dialog.querySelector('form').onsubmit = event => {
@@ -335,11 +400,19 @@
       };
     }
     function go(target, selected) {
+      if (target === 'home' || (target === 'tasks' && projectId === undefined)) projectId = null;
+      pageNumber = 0;
       page = target;
       filter = selected || (page === 'tasks' ? 'active' : 'all');
       query = '';
       render();
       window.scrollTo(0,0);
+    }
+    function changePage(number) {
+      pageNumber = number;
+      const resultsEl = document.getElementById('results');
+      resultsEl.innerHTML = results(session);
+      resultsEl.scrollIntoView({block:'start'});
     }
     document.addEventListener('click', event => {
       const target = event.target.closest('button[data-act]');
@@ -355,8 +428,10 @@
       if (act === 'running') return go('threads','running');
       if (act === 'done') return go('tasks','done');
       if (pages.some(item => item[0] === act)) return go(act);
-      if (act === 'filter') { filter = target.dataset.key; render(); return; }
+      if (act === 'filter') { filter = target.dataset.key; pageNumber = 0; render(); return; }
+      if (act === 'clear') { projectId = null; return go(page,'all'); }
       if (!s.snapshot) return;
+      if (act === 'next' || act === 'previous') return changePage(pageNumber + (act === 'next' ? 1 : -1));
       const index = Number(target.dataset.index);
       const task = s.tasks[index];
       if (act === 'thread') showThread(s.snapshot.threads[index]);
@@ -366,9 +441,18 @@
         state:task.state === 'done' ? 'todo' : 'done', version:s.snapshot.version});
     });
     dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+    root.addEventListener('change', event => {
+      if (!session?.snapshot || hidden || paused) return;
+      const field = event.target;
+      if (field.classList.contains('page-jump')) return changePage(Number(field.value));
+      if (field.id !== 'projectFilter') return;
+      projectId = field.value === 'all' ? null : session.snapshot.projects[Number(field.value)]?.id;
+      pageNumber = 0;
+      document.getElementById('results').innerHTML = results(session);
+    });
     root.addEventListener('input', event => {
       if (event.target.id !== 'search' || !session?.snapshot) return;
-      query = event.target.value;
+      query = event.target.value; pageNumber = 0;
       document.getElementById('results').innerHTML = results(session);
     });
 

@@ -29,7 +29,25 @@
       try{
         const raw=decode(box);
         const data=await crypto.subtle.decrypt(params(purpose,raw.slice(0,12)),key,raw.slice(12));
-        return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data));
+        const json=bytes=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+        const value=json(data);
+        if(purpose==='snapshot'&&value?.more&&typeof DecompressionStream==='function'){
+          const stream=new Blob([decode(value.more.gzip)]).stream().pipeThrough(new DecompressionStream('gzip'));
+          const reader=stream.getReader(),pieces=[];
+          let n=0;
+          for(;;){
+            const part=await reader.read();
+            if(part.done)break;
+            n+=part.value.byteLength;
+            if(n>8*1024*1024){await reader.cancel();throw Error();}
+            pieces.push(part.value);
+          }
+          const rest=json(await new Blob(pieces).arrayBuffer());
+          if(!Array.isArray(rest)||rest.length!==value.more.n)throw Error();
+          value.threads=value.threads.concat(rest);
+          delete value.more;
+        }
+        return value;
       }catch{throw Error('无法验证数据，请核对配对密串和项目');}
     }
     return {phone,seal,open};
