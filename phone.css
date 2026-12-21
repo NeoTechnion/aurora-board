@@ -1,0 +1,68 @@
+/* Companion overrides for the shared Aurora stylesheet. */
+.hero,.loginart{background-image:url("./aurora.svg")}
+.welcome{padding:calc(20px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom))}
+.welcome section{max-width:100%}
+.loginbody label{display:block;font-weight:600;font-size:14px;margin-bottom:7px}
+.loginbody input,.search input,form :is(input,select){font-size:16px}
+.loginbody small{display:block;margin-bottom:12px;font-size:13px}
+.loginbody .wide,dialog .wide{min-height:46px}
+.loginbody .guide{border-top:1px solid var(--line);padding-top:7px;margin-top:12px}
+.guide{font-size:13px;color:var(--muted)}
+.guide summary{cursor:pointer;line-height:44px;color:var(--green);font-weight:550}
+.guide p{font-size:13px;line-height:1.8;max-width:64ch;margin:0 0 9px}
+footer{margin-top:22px;padding:0 3px}
+.last{font-size:13px;color:var(--muted)}
+.actions .mobile-exit{display:none}
+.sync,.btn.iconbtn,.btn.textbtn,.segments button{min-height:44px}
+.btn.iconbtn{min-width:44px}
+.retry{text-align:center;margin:-10px 0 12px}
+.phead .more,.phead .textbtn{gap:2px;font-size:13px;color:var(--muted)}
+.phead .textbtn:has(svg){color:var(--green)}
+.phead{padding-block:9px}
+.numbers button{display:flex;align-items:baseline;gap:13px;padding:0 clamp(20px,2.5vw,46px);border-left:1px solid #ffffff36}
+.numbers button:first-child{padding-left:0;border:none}
+.numbers button:last-child{padding-right:0}
+.moving,.message p{overflow-wrap:anywhere}
+.point{background:var(--green)}
+.task .cb{width:21px;height:21px;margin-top:2px}
+.cb:before{inset:-12px}
+.taskbody{min-height:44px}
+.task button:disabled{opacity:1;cursor:default}
+.warning{align-items:flex-start;flex-wrap:nowrap;line-height:1.6}
+.warning .ico{margin-top:2px}
+.wrap{min-width:0}
+dialog{max-height:min(88dvh,calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px))}
+.pad .message{margin:14px 0}
+@media(hover:hover){
+  .numbers button:hover{color:#8af9da}
+  .phead .textbtn:hover{color:var(--green)}
+}
+@media(max-width:900px){
+  .workspace{padding-top:calc(14px + env(safe-area-inset-top));padding-inline:max(15px,env(safe-area-inset-left)) max(15px,env(safe-area-inset-right))}
+  .actions .mobile-exit{display:inline-flex;margin:0 -7px 0 0}
+  .actions{gap:8px}
+  .navlink{font-size:12px}
+  .navlink.active{background:var(--soft)}
+  nav{padding-inline:max(9px,env(safe-area-inset-left)) max(9px,env(safe-area-inset-right))}
+  .segments{padding:3px}
+  .segments button{padding:5px}
+  .task{padding-right:9px}
+}
+@media(max-width:710px){
+  .numbers button{flex-direction:column;align-items:flex-start;flex:1;gap:4px;padding:0 0 0 7%}
+  .numbers strong{font-size:clamp(25px,7.7vw,32px)}
+  .hero{padding-inline:19px}
+  .loginbody{padding:24px}
+  .loginart{padding:28px 24px}
+  .columns{gap:14px}
+  .phead{padding-block:8px}
+  .convo p{font-size:14px}
+  .taskbody strong{font-size:15px}
+  .workspace header{margin-bottom:12px}
+}
+@media(max-width:355px){
+  .workspace{padding-inline:11px}
+  .numbers button{padding-left:4%}
+  .sync{gap:5px}
+  .loginbody{padding:20px}
+}
