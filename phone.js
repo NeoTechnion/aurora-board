@@ -25,13 +25,16 @@
       (cls.includes('iconbtn') ? '' : esc(label)) + '</button>';
     const blank = (text, glyph = 'Inbox') => '<div class="blank">' + icon(glyph, 25) + '<b>' + esc(text) + '</b></div>';
     const pages = [['home','概览','LayoutDashboard'],['threads','进度','MessagesSquare'],['tasks','清单','ListChecks']];
-    const labels = {running:'执行中', completed:'本轮完成', stale:'待核实', failed:'失败', interrupted:'已中断', unknown:'暂无状态'};
+    const labels = {running:'执行中', completed:'本轮完成', stale:'待核实', failed:'上轮失败', interrupted:'上轮中断', unknown:'暂无状态'};
     const taskNames = {todo:'待办', doing:'进行中', done:'已完成'};
     const help = '<details class="guide"><summary>使用说明</summary>' +
-      '<p>把电脑提供的配对密串保存在你自己的密码管理器中，勿转发密串或配对链接。此页面不会保存密串，刷新或退出后需重新输入。</p>' +
+      '<p>请将密串备份到自己的密码管理器，勿分享或发送到聊天。默认退出后需重新输入。建议先添加到主屏幕，从主屏幕图标打开并连接，90 秒内可在概览启用 Face ID。</p>' +
+      '<p>支持通行密钥加密的设备可在当前浏览器内保存加密副本。系统也可能使用设备密码，通行密钥可通过 iCloud 同步。换入口、清除网站数据或丢失通行密钥后需用备份或重新配对。</p>' +
       '<p>这里只能查看脱敏进度和编辑清单。没有 Guard 入口，不能远控电脑或执行命令。清单变更需电脑确认，通常请预留约 60 秒。</p>' +
       '<p>切到后台会遮挡内容并停止刷新。闲置 2 分钟暂停同步，15 分钟自动退出。用 Safari 的分享菜单可将此页添加到主屏幕。</p>' +
-      '<p>可缓存公开界面，任务与进度需要联网。出发前请从主屏幕打开一次，确认登录和同步正常。</p></details>';
+      '<p>全部项目模式仅同步对话标题、时间、最新一轮状态和阶段提示。主机约每 30 秒更新一次，手机每 12 秒检查更新。进度和任务都需要联网。</p></details>';
+    const vault = window.AuroraUnlock;
+    let offer = null, unlockRequest = null;
     let session = null, generation = 0, idleAt = Date.now(), paused = false, hidden = document.hidden;
     let page = 'home', filter = '', query = '', timer, flashTimer, edit = null;
     const pageSize = 40;
@@ -51,6 +54,7 @@
     }
     function login(reason = '') {
       generation++;
+      clearOffer();
       const previous = enrollment;
       enrollment = null;
       if (previous) {
@@ -64,15 +68,19 @@
       initial = ''; session = null; paused = false; page = 'home'; query = ''; filter = '';
       pageNumber = 0; projectId = null;
       toast.hidden = true; toast.textContent = '';
+      const saved = vault?.saved();
       root.innerHTML = welcome +
         '<div class="loginbody"><h1>随身工作台</h1><p>查看 Codex 脱敏进度，随时更新任务清单。</p>' +
-        button('enroll','免扫码配对','Smartphone','primary wide') +
+        (saved ? button('unlock','用 Face ID 解锁','KeyRound','primary wide') +
+          '<small>使用通行密钥，按系统提示验证身份。</small>' : '') +
+        button('enroll','免扫码配对','Smartphone',saved ? 'wide' : 'primary wide') +
         '<div class="login-divider">已有配对密串</div>' +
         '<form id="signin" autocomplete="off"><label for="code">配对密串</label>' +
         '<input id="code" required type="password" maxlength="300" spellcheck="false" autocorrect="off" autocapitalize="none" autocomplete="off" placeholder="粘贴电脑提供的密串">' +
-        '<small>请保存到自己的密码管理器，切勿分享。</small>' +
+        '<small>' + (saved ? '也可以使用备份密串连接。' : '连接后可在概览启用 Face ID。请另存密串备份。') + '</small>' +
         '<button type="submit" class="btn wide">' + icon('KeyRound') + '连接工作台</button>' +
-        '<div class="err" role="alert">' + esc(reason) + '</div></form>' + help + '</div></section></main>';
+        '<div class="err" role="alert">' + esc(reason) + '</div></form>' +
+        (saved ? button('forget-unlock','移除此处的解锁副本','','wide textbtn') : '') + help + '</div></section></main>';
       document.getElementById('signin').onsubmit = event => {
         event.preventDefault();
         const input = document.getElementById('code');
@@ -80,6 +88,72 @@
         input.value = '';
         if (value) void connect(value);
       };
+    }
+    function clearOffer() {
+      unlockRequest?.abort();
+      unlockRequest = null;
+      if (offer) offer.code = '';
+      offer = null;
+    }
+    function offerView() {
+      if (!offer) return '';
+      const label = offer.draft ? '验证并保存' : '启用 Face ID';
+      const note = offer.draft ? '再验证一次，用刚创建的通行密钥加密密串。' :
+        '仅在自己的设备上启用。密串加密保存在当前入口，请另存备份。系统也可用设备密码验证。';
+      return '<section class="unlock-offer"><div class="spread"><strong>下次免输密串</strong>' +
+        button('dismiss-unlock','暂不启用','X','iconbtn') + '</div><p>' + note + '</p>' +
+        '<button class="btn primary" data-act="' + (offer.draft ? 'seal-unlock' : 'setup-unlock') +
+        '"' + (unlockRequest ? ' disabled' : '') + '>' + icon('KeyRound') + label + '</button>' +
+        '<div role="status" id="unlock-status">' + esc(offer.message) + '</div></section>';
+    }
+    function unlockError(error) {
+      if (['NotAllowedError','AbortError'].includes(error?.name)) return '已取消或验证超时，可重试。';
+      if (error?.name === 'NotSupportedError') return '当前系统或密码管理器不支持通行密钥加密，请用配对密串。';
+      return '解锁设置或验证未成功。请检查通行密钥，或使用备份密串连接。';
+    }
+    async function setupUnlock(seal) {
+      const pending = offer;
+      if (!pending || !session || unlockRequest || seal !== !!pending.draft) return;
+      if (Date.now() >= pending.until) { clearOffer(); render(); return; }
+      const request = unlockRequest = new AbortController();
+      pending.message = '请完成系统验证…';
+      pending.until = Date.now() + 90000;
+      render();
+      try {
+        if (seal) {
+          await vault.save(pending.draft,pending.code,request.signal);
+          if (offer !== pending) return;
+          clearOffer();
+          flash('已启用。下次打开此入口，点「用 Face ID 解锁」。');
+        } else {
+          const draft = await vault.begin(request.signal);
+          if (offer !== pending) return;
+          pending.draft = draft;
+          pending.until = Date.now() + 90000;
+          pending.message = '';
+        }
+      } catch (error) {
+        if (offer === pending) pending.message = unlockError(error);
+      } finally {
+        if (unlockRequest === request) unlockRequest = null;
+        if (offer === pending || !offer) render();
+      }
+    }
+    async function unlock(target) {
+      if (session || enrollment || unlockRequest || !vault?.saved()) return;
+      const request = unlockRequest = new AbortController();
+      const feedback = root.querySelector('#signin .err');
+      target.disabled = true;
+      feedback.textContent = '';
+      try {
+        const code = await vault.open(request.signal);
+        if (unlockRequest === request) await connect(code,true);
+      } catch (error) {
+        if (unlockRequest === request) feedback.textContent = unlockError(error);
+      } finally {
+        target.disabled = false;
+        if (unlockRequest === request) unlockRequest = null;
+      }
     }
     function enrollView(title, content) {
       root.innerHTML = welcome + '<div class="loginbody enrollment"><h1>' + esc(title) + '</h1>' +
@@ -163,7 +237,7 @@
           e.code = code;
           e.until = Date.now() + 90000;
           enrollView('配对成功',
-            '<p>现在可以进入工作台。下次登录需要配对密串，建议先保存到自己的密码管理器。</p>' +
+            '<p>请先将密串备份到自己的密码管理器。进入工作台后，可在概览启用 Face ID。</p>' +
             '<div class="pair-proof"><small>页面中的密串将在 <span id="enroll-time"></span> 后清除</small></div>' +
             button('enter','进入工作台','ArrowRight','primary wide') +
             button('copy-code','复制密串','ClipboardCopy','wide') +
@@ -195,7 +269,7 @@
       else if (value) void connect(value);
       else login();
     }
-    async function connect(value) {
+    async function connect(value, fromVault = false) {
       login();
       idleAt = Date.now();
       const id = generation;
@@ -211,6 +285,12 @@
         session = {wire, snapshot:null, version:'', pending:null, own:null, writing:false,
           notice:'', online:false, reading:false, seq:0, tasks:[]};
         if (!hidden) await refresh(true);
+        // Only offer storage after an authenticated snapshot decrypts.
+        if (!fromVault && id === generation && session?.snapshot && session.online &&
+            vault?.available() && !vault.saved()) {
+          offer = {code:value, until:Date.now()+90000, draft:null, message:''};
+          render();
+        }
       } catch {
         if (id === generation) login('无法连接，请检查配对密串和网络后重试。');
       } finally { value = ''; }
@@ -250,6 +330,10 @@
           const snap = result.snapshot;
           if (!Array.isArray(snap.threads) || !Array.isArray(snap.projects) ||
               !snap.projects.every(p => Array.isArray(p.tasks))) throw new Error();
+          // Older hosts grouped all past failures ahead of completions.
+          const stamp = t => Date.parse(t.at) || 0;
+          snap.threads.sort((a,b) => Number(b.status === 'running') - Number(a.status === 'running') ||
+            stamp(b) - stamp(a));
           s.snapshot = snap;
           s.version = result.version;
           s.projects = new Map(snap.projects.map(p => [p.id, p]));
@@ -308,6 +392,7 @@
     }
 
     function time(value) {
+      if (value == null || value === '') return '时间未知';
       const date = new Date(value);
       if (!Number.isFinite(+date)) return '时间未知';
       const stamp = date.toLocaleString('zh-CN', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false});
@@ -386,8 +471,7 @@
       const rows = threads ? s.snapshot.threads.filter(t => {
         const project = s.projects.get(t.projectId);
         return (projectId === null || projectId === project?.id) &&
-          (filter === 'all' || filter === t.status || (filter === 'active' && ['running','failed','interrupted'].includes(t.status)) ||
-          (filter === 'attention' && !['running','completed'].includes(t.status))) &&
+          (filter === 'all' || filter === t.status || (filter === 'uncertain' && ['unknown','stale'].includes(t.status))) &&
           (!needle || match(project?.name) || match(t.title) || match(t.step) || t.updates?.some(u => match(u.text)));
       }) : s.tasks.filter(t => (projectId === null || t.project.id === projectId) &&
         (filter === 'all' || filter === t.state || (filter === 'active' && t.state !== 'done')) &&
@@ -407,7 +491,7 @@
     }
     function list(s) {
       const threads = page === 'threads';
-      const options = threads ? [['all','全部'],['active','未完成'],['running','执行中'],['completed','本轮完成'],['attention','需关注']] :
+      const options = threads ? [['all','全部'],['running','执行中'],['completed','完成'],['failed','失败'],['interrupted','中断'],['uncertain','未确认']] :
         [['active','未完成'],['doing','进行中'],['done','已完成'],['all','全部']];
       const placeholder = threads ? '搜索对话标题或项目' : '搜索任务或项目';
       return '<div class="list-tools">' + projectPicker(s, threads) + '<label class="search">' +
@@ -415,7 +499,9 @@
         placeholder + '" aria-label="' + placeholder + '" value="' + esc(query) + '"></label><div class="segments">' + options.map(([key,label]) =>
         '<button data-act="filter" data-key="' + key + '" aria-pressed="' + (filter === key) + '" class="' +
           (filter === key ? 'chosen' : '') + '">' + label + '</button>').join('') + '</div></div>' +
-        (threads ? '<p class="list-note">本轮完成仅指对话。未完成包括执行中、失败和中断。暂无状态或待核实的对话可在「需关注」查看。</p>' : '') +
+        (threads ? '<p class="list-note">' + (filter === 'uncertain' ? '缺少轮次记录或长时间未更新，无法确认结果。' :
+          filter === 'failed' ? '仅列出最后一轮失败的对话。项目内其他对话和清单仍独立更新。' :
+          '执行中置顶，其余按时间倒序。状态仅指对话的最后一轮，不代表整个项目。') + '</p>' : '') +
         '<div id="results">' + results(s) + '</div>';
     }
     function notice(s) {
@@ -449,7 +535,8 @@
         '<main class="workspace"><header><div class="pagetitle"><h1>' + title + '</h1></div><div class="actions">' +
         '<button class="sync ' + (synced ? '' : 'off') + '" data-act="refresh" aria-label="立即刷新"><i></i>' +
         (!s.online ? '未连接' : !s.snapshot ? '等待同步' : stale(s) ? '已过期' : '已同步') + icon('RefreshCw',16) + '</button>' +
-        button('exit','退出工作台','LogOut','iconbtn mobile-exit') + '</div></header>' + notice(s) + content +
+        button('exit','退出工作台','LogOut','iconbtn mobile-exit') + '</div></header>' + notice(s) +
+        (page === 'home' ? offerView() : '') + content +
         '<footer>' + (s.snapshot ? '<div class="last">主机更新于 ' + time(s.snapshot.at) + '</div>' : '') +
         help + '</footer></main><nav aria-label="工作台">' + tabs + '</nav></div>';
       const guideOpen = root.querySelector('.guide')?.open;
@@ -477,7 +564,7 @@
         '<div class="row">' + time(t.at) + pill(t) + '</div>' +
         '<p>' + esc(t.step || '') + '</p>' + ((t.updates || []).map(u =>
           '<div class="message">' + time(u.at) + '<p>' + esc(u.text) + '</p></div>').join('') ||
-          blank('暂无可显示的摘要','MessagesSquare')) +
+          blank(t.projectId ? '当前仅同步进度，不含对话正文' : '暂无可显示的摘要','MessagesSquare')) +
         '<p class="hint">打开时的进度 · 对话状态不会自动勾选清单</p>' +
         (project && writable(session) ? button('follow','加入任务清单','Plus','primary wide') : '')+'</div>');
       const follow=dialog.querySelector('[data-act="follow"]');
@@ -546,6 +633,18 @@
       const act = target.dataset.act;
       if (act === 'exit') return login();
       if (act === 'close') return close();
+      if (act === 'unlock') return void unlock(target);
+      if (act === 'setup-unlock' || act === 'seal-unlock') return void setupUnlock(act === 'seal-unlock');
+      if (act === 'dismiss-unlock') { clearOffer(); render(); return; }
+      if (act === 'forget-unlock' && !session && !unlockRequest) {
+        return modal('移除解锁副本？','<div class="pad"><p>请先确认你已备份密串。这里只移除当前入口的密文，保留系统通行密钥和云端配对权限。</p>' +
+          button('confirm-forget','确认移除','','primary wide') + button('close','取消','','textbtn wide') + '</div>');
+      }
+      if (act === 'confirm-forget' && !session && !unlockRequest && dialog.open) {
+        try { vault.forget(); login(); flash('已移除本地解锁副本'); }
+        catch { login('无法移除本地解锁副本，请检查浏览器设置。'); }
+        return;
+      }
       if (act === 'enroll') return enroll();
       if (act === 'take') return void requestPair(enrollment);
       if (act === 'copy-code') return void copyCode(enrollment);
@@ -595,12 +694,14 @@
     }
     function checkIdle() {
       if (enrollment?.until) { isCurrent(enrollment); return; }
+      if (offer && Date.now() >= offer.until) { clearOffer(); render(); }
       const elapsed = Date.now() - idleAt;
       if (elapsed >= 900000 && (session || !document.getElementById('code') || document.getElementById('code').value)) {
         login('闲置 15 分钟，已自动退出。');
         if (!hidden) document.body.classList.remove('private');
       } else if (session && !paused && elapsed >= 120000) {
         paused = true;
+        clearOffer();
         suspend();
         close();
         root.innerHTML = '<main class="splash">' + icon('Pause',30) + '<h2>已暂停同步</h2>' +

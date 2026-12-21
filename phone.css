@@ -6,6 +6,13 @@
 .loginbody input,.search input,form :is(input,select){font-size:16px}
 .loginbody small{display:block;margin-bottom:12px;font-size:13px}
 .loginbody .wide,dialog .wide{min-height:46px}
+.loginbody [data-act=unlock]{margin-bottom:9px}
+.unlock-offer{border:1px solid #b3d9d0;background:#f5fcf9;padding:9px 18px 16px;border-radius:16px;margin-bottom:16px;color:var(--green)}
+.unlock-offer .iconbtn{margin-right:-10px}
+.unlock-offer p,#unlock-status{font-size:13px;line-height:1.6;color:var(--muted)}
+.unlock-offer p{margin:0 0 11px;max-width:55ch}
+.unlock-offer .primary{min-height:44px}
+#unlock-status:not(:empty){margin-top:8px}
 .login-divider{display:flex;align-items:center;gap:12px;margin:15px 0 18px;font-size:13px;color:var(--muted)}
 .login-divider::before,.login-divider::after{content:"";flex:1;height:1px;background:var(--line)}
 .enrollment .textbtn{padding-inline:0;margin:6px 0 0}
@@ -88,7 +95,7 @@ dialog{max-height:min(88dvh,calc(100dvh - env(safe-area-inset-top) - env(safe-ar
 @media(max-width:710px){
   .list-tools{grid-template-columns:minmax(0,1fr);gap:8px}
   .list-tools .segments button{padding-inline:0}
-  .list-tools .segments button[data-key=completed]{flex:1.25}
+  .list-tools .segments button:is([data-key=running],[data-key=uncertain]){flex:1.35}
   .list-tools .segments button[data-key=all]{flex:.85}
   .numbers button{flex-direction:column;align-items:flex-start;flex:1;gap:4px;padding:0 0 0 7%}
   .numbers strong{font-size:clamp(25px,7.7vw,32px)}
