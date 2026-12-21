@@ -29,7 +29,8 @@
     const help = '<details class="guide"><summary>使用说明</summary>' +
       '<p>把电脑提供的配对密串保存在你自己的密码管理器中，勿转发密串或配对链接。此页面不会保存密串，刷新或退出后需重新输入。</p>' +
       '<p>这里只能查看脱敏进度和编辑清单。没有 Guard 入口，不能远控电脑或执行命令。清单变更需电脑确认，通常请预留约 60 秒。</p>' +
-      '<p>切到后台会遮挡内容并停止刷新。闲置 2 分钟暂停同步，15 分钟自动退出。用 Safari 的分享菜单可将此页添加到主屏幕。</p></details>';
+      '<p>切到后台会遮挡内容并停止刷新。闲置 2 分钟暂停同步，15 分钟自动退出。用 Safari 的分享菜单可将此页添加到主屏幕。</p>' +
+      '<p>可缓存公开界面，任务与进度需要联网。出发前请从主屏幕打开一次，确认登录和同步正常。</p></details>';
     let session = null, generation = 0, idleAt = Date.now(), paused = false, hidden = document.hidden;
     let page = 'home', filter = '', query = '', timer, flashTimer, edit = null;
 
