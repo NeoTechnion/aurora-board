@@ -31,21 +31,31 @@
         const data=await crypto.subtle.decrypt(params(purpose,raw.slice(0,12)),key,raw.slice(12));
         const json=bytes=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
         const value=json(data);
-        if(purpose==='snapshot'&&value?.more&&typeof DecompressionStream==='function'){
-          const stream=new Blob([decode(value.more.gzip)]).stream().pipeThrough(new DecompressionStream('gzip'));
+        async function expand(pack,limit){
+          const stream=new Blob([decode(pack.gzip)]).stream().pipeThrough(new DecompressionStream('gzip'));
           const reader=stream.getReader(),pieces=[];
           let n=0;
           for(;;){
             const part=await reader.read();
             if(part.done)break;
             n+=part.value.byteLength;
-            if(n>8*1024*1024){await reader.cancel();throw Error();}
+            if(n>limit){await reader.cancel();throw Error();}
             pieces.push(part.value);
           }
           const rest=json(await new Blob(pieces).arrayBuffer());
-          if(!Array.isArray(rest)||rest.length!==value.more.n)throw Error();
-          value.threads=value.threads.concat(rest);
-          delete value.more;
+          if(!Array.isArray(rest)||rest.length!==pack.n)throw Error();
+          return rest;
+        }
+        if(purpose==='snapshot'&&typeof DecompressionStream==='function'){
+          if(value?.more){
+            value.threads=value.threads.concat(await expand(value.more,8*1024*1024));
+            delete value.more;
+          }
+          if(value?.replyBundle){
+            const replies=new Map(await expand(value.replyBundle,4*1024*1024));
+            for(const t of value.threads)if(t.tag&&replies.has(t.tag))t.publicReply=replies.get(t.tag);
+            delete value.replyBundle;
+          }
         }
         return value;
       }catch{throw Error('无法验证数据，请核对配对密串和项目');}

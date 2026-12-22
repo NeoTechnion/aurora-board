@@ -31,16 +31,24 @@
       '<p>请将密串备份到自己的密码管理器，勿分享或发送到聊天。默认退出后需重新输入。建议先添加到主屏幕，从主屏幕图标打开并连接，90 秒内可在概览启用 Face ID。</p>' +
       '<p>支持通行密钥加密的设备可在当前浏览器内保存加密副本。系统也可能使用设备密码，通行密钥可通过 iCloud 同步。换入口、清除网站数据或丢失通行密钥后需用备份或重新配对。</p>' +
       '<p>无法使用通行密钥加密时，可自选 Apple「密码」自动填充。新增网站 ' + esc(location.hostname) + '，用户名 Aurora，密码填自己的完整配对密串。仅在核对网址后填充。开启 iCloud 钥匙串会同步这条密码。</p>' +
-      '<p>这里只能查看脱敏进度和编辑清单。没有 Guard 入口，不能远控电脑或执行命令。清单变更需电脑确认，通常请预留约 60 秒。</p>' +
+      '<p>可查看进度、编辑清单，并在授权后向 Codex 发文本。没有远程桌面或 Guard 操作入口。清单变更需电脑确认，通常请预留约 60 秒。</p>' +
       '<p>切到后台会遮挡内容并停止刷新。闲置 2 分钟暂停同步，15 分钟自动退出。用 Safari 的分享菜单可将此页添加到主屏幕。</p>' +
-      '<p>进度默认按项目显示执行中和最近 24 小时结束的对话。若主机已启用预览，可看到经过滤的公开更新与结果片段。点击对话看详情，选择「全部」查看历史。</p>' +
-      '<p>主机约每 30 秒更新，手机每 12 秒检查更新。看板不向 Codex 发消息。仅在手机上查看已生成的进度不会调用模型。</p></details>';
+      '<p>按项目显示正在执行和最近 24 小时结束的对话。点开可查看本轮经过滤的公开回复，不含你的提问、工具记录或内部审批。</p>' +
+      '<p>主机约每 30 秒更新，手机每 12 秒检查更新。查看不调用模型。主动发消息会消耗 Codex 用量。只有主机授权后才可发送，当前轮忙碌时会排队。</p></details>';
     const vault = window.AuroraUnlock;
     let offer = null, unlockRequest = null, createdHere = false;
     let session = null, generation = 0, idleAt = Date.now(), paused = false, hidden = document.hidden;
     let page = 'home', filter = '', query = '', timer, flashTimer, edit = null;
     const pageSize = 40;
-    let pageNumber = 0, projectId = null, enrollment = null, detail = null;
+    let pageNumber = 0, projectId = null, enrollment = null, detail = null, composing = null;
+    const deliveryText = {
+      waiting:'原对话正在执行，消息已排队，最多等待 10 分钟。',
+      starting:'Aurora 正在核对目标和权限…',accepted:'Codex 已接收消息，正在处理。',done:'Codex 已完成这条消息。',
+      expired:'排队已过期，未发送。',changed:'对话或轮次已改变，未发送。请重新打开核对。',
+      blocked:'本机接口或权限检查未通过，未发送。',failed:'本轮未完成，请核对对话记录。',
+      unknown:'未收到完整回执。请先核对对话，不会自动重发。',cancelled:'同步已停止，已取消等待。'
+    };
+    const deliveryBusy=s=>['waiting','starting','accepted'].includes(s.snapshot?.delivery?.state);
     const welcome = '<main class="welcome"><section><div class="loginart"><img src="./mark.svg" alt="" width="46" height="46">Aurora</div>';
 
     function flash(message) {
@@ -54,6 +62,7 @@
       dialog.replaceChildren();
       edit = null;
       detail = null;
+      composing = null;
     }
     function login(reason = '') {
       generation++;
@@ -332,11 +341,19 @@
       const ack = s.snapshot?.ack;
       if (ack && ack.id === s.own && typeof ack.ok === 'boolean') {
         s.own = null;
+        if (s.sendingMessage) {
+          s.sendingMessage = false;
+          s.notice = ack.ok ? '' : '消息未发送。请核对轮次、排队状态和授权，再手动提交。';
+          if (ack.ok) flash('Aurora 已收到请求，正在核对投递状态。');
+          return;
+        }
         s.notice = ack.ok ? '' : '电脑未接受修改，清单可能已更新。请核对后重新编辑。';
         if (ack.ok) flash('电脑已确认，清单已保存');
       } else if (!s.pending) {
         s.own = null;
-        s.notice = '未收到这次修改的确认，请核对最新清单。不会自动重发。';
+        s.notice = s.sendingMessage ? '没有收到消息回执，请先核对目标对话。不会自动重发。' :
+          '未收到这次修改的确认，请核对最新清单。不会自动重发。';
+        s.sendingMessage = false;
       }
     }
     async function refresh(force = false) {
@@ -354,9 +371,14 @@
               !snap.projects.every(p => Array.isArray(p.tasks))) throw new Error();
           // Older hosts grouped all past failures ahead of completions.
           const stamp = t => Date.parse(t.at) || 0;
+          if (snap.activeOnly) snap.threads = snap.threads.filter(recent);
+          if (Math.abs(Date.now()-snap.at)>90000) {
+            for (const t of snap.threads) { delete t.publicReply; t.updates=[]; }
+          }
           snap.threads.sort((a,b) => Number(b.status === 'running') - Number(a.status === 'running') ||
             stamp(b) - stamp(a));
           s.snapshot = snap;
+          s.purged = false;
           s.version = result.version;
           s.projects = new Map(snap.projects.map(p => [p.id, p]));
           s.counts = new Map();
@@ -397,6 +419,7 @@
         return;
       }
       const id = crypto.randomUUID();
+      s.sendingMessage = action.op === 'message';
       s.seq++; s.reading = false; s.own = id; s.writing = true; s.notice = '';
       clearTimeout(timer);
       close();
@@ -552,7 +575,8 @@
     }
     function list(s) {
       const threads = page === 'threads';
-      const options = threads ? [['recent','活跃'],['running','执行中'],['completed','完成'],['failed','失败'],['interrupted','中断'],['uncertain','未知'],['all','全部']] :
+      const options = threads ? [['recent','活跃'],['running','执行中'],['completed','完成'],['failed','失败'],['interrupted','中断'],
+        ...(s.snapshot.activeOnly ? [] : [['uncertain','未知'],['all','全部']])] :
         [['active','未完成'],['doing','进行中'],['done','已完成'],['all','全部']];
       const placeholder = threads ? '搜索对话标题或项目' : '搜索任务或项目';
       return '<div class="list-tools">' + projectPicker(s, threads) + '<label class="search">' +
@@ -570,15 +594,19 @@
       const warnings = [];
       if (s.snapshot?.demo) warnings.push('演示数据');
       if (s.snapshot?.more) warnings.push('当前浏览器仅能显示前 40 条进度，请更新 Safari 以查看全部。');
+      if (s.snapshot?.replyLimited || s.snapshot?.replyBundle) warnings.push('本次正文超出容量或设备无法解压，部分对话仅有预览。');
       if (!s.online) warnings.push('未能同步，请核对网络和密串。暂时只读。');
       else if (s.snapshot && stale(s)) warnings.push('主机进度已过期，请检查电脑是否在线。暂时只读。');
       else if (s.snapshot) {
-        if (page !== 'tasks' && s.snapshot.available === false) warnings.push('暂未收到 Codex 状态。请等待电脑下次同步。');
+        if (page !== 'tasks' && s.snapshot.available === false) warnings.push('等待 Aurora 更新进度。空闲后首次打开可能需要约一分钟。');
         if (!s.snapshot.projects.length) warnings.push('电脑尚未共享可编辑的项目。');
       }
-      if (waiting(s)) warnings.push('正在等待电脑确认修改，约需 60 秒。确认前清单只读。');
+      if (waiting(s)) warnings.push(s.sendingMessage ? '正在等待 Aurora 确认收件，请勿重复发送。' : '正在等待电脑确认修改，约需 60 秒。确认前清单只读。');
       if (s.notice) warnings.push(s.notice);
-      return warnings.map(text => '<div role="status" class="warning">' + icon('Info') + esc(text) + '</div>').join('');
+      const state=s.snapshot?.delivery?.state;
+      const delivered=Object.hasOwn(deliveryText,state) && (!s.snapshot.delivery.at || Date.now()-s.snapshot.delivery.at<600000)
+        ? '<div role="status" data-delivery="'+esc(state)+'" class="delivery">' + icon('MessagesSquare') + esc(deliveryText[state]) + '</div>' : '';
+      return warnings.map(text => '<div role="status" class="warning">' + icon('Info') + esc(text) + '</div>').join('') + delivered;
     }
     function render() {
       const s = session;
@@ -613,6 +641,7 @@
         input.setSelectionRange(...position);
       }
       updateEditor();
+      if (dialog.open && composing) updateComposer();
       if (dialog.open && detail) updateThread(s);
     }
 
@@ -626,7 +655,7 @@
       if (!detail.tag) return;
       const row = s.snapshot.threads.find(t => t.tag === detail.tag);
       if (!row) return close();
-      if (detail.row === row && detail.online === s.online && detail.writable === writable(s)) return;
+      if (detail.row === row && detail.online === s.online && detail.writable === writable(s) && !stale(s)) return;
       const scroll = dialog.scrollTop;
       showThread(row);
       dialog.scrollTop = scroll;
@@ -636,15 +665,22 @@
       const project = session.projects.get(t.projectId);
       detail = {tag:t.tag,scope:session.snapshot.scopeId,row:t,online:session.online,writable:writable(session)};
       const updates = excerpts(t);
+      const full = !stale(session) && recent(t) && session.snapshot.liveReplies && t.publicReply;
+      const messages = full?.parts?.length ? full.parts : updates;
+      const canSend = session.snapshot.sendMessages && t.tag && t.turnKey && writable(session) && !deliveryBusy(session);
       const missing = !recent(t) && t.projectId ? '历史对话仅显示标题和状态' :
         session.snapshot.livePreviews ? '本轮暂无可显示的公开文字' : '暂无可显示的摘要';
       const hint = !t.tag ? '打开时的状态' : !session.online || stale(session) ? '同步暂不可用，显示上次结果' : '随看板自动更新';
       modal(t.title || 'Codex 进度', '<div class="pad">' +
         (project ? '<p class="thread-project">' + icon('Folder',16) + esc(project.name) + '</p>' : '') +
         '<div class="row">' + time(t.at) + pill(t) + '</div>' +
-        (updates.map(u => '<div class="message"><strong>' +
-          (u.kind === 'result' ? '结果预览' : '公开进度') + '</strong>' + time(u.at) + '<p>' + esc(u.text) + '</p></div>').join('') ||
+        (canSend ? button('compose','发送消息给 Codex','MessagesSquare','primary wide') : '') +
+        (full?.parts?.length ? '<h3 class="reply-title">本轮公开回复</h3>' : '') +
+        (messages.map(u => '<div class="message'+(full?' public-reply':'')+'"><strong>' +
+          (u.kind === 'result' ? (full?'完成结果':'结果预览') : '公开进度') + '</strong>' + time(u.at) + '<p>' + esc(u.text) + '</p></div>').join('') ||
           '<p>' + esc(t.step || '') + '</p>' + blank(missing,'MessagesSquare')) +
+        (full?.truncated ? '<p class="hint">较长内容仅保留最近部分。</p>' : '') +
+        (full?.filtered ? '<p class="hint">部分段落经隐私过滤已省略。</p>' : '') +
         '<p class="hint">' + hint + ' · 对话状态不会自动勾选清单</p>' +
         (project && writable(session) ? button('follow','加入任务清单','Plus','primary wide') : '')+'</div>');
       const follow=dialog.querySelector('[data-act="follow"]');
@@ -653,6 +689,38 @@
         close();
         editor(null,t);
       };
+    }
+    function updateComposer() {
+      if (!composing || !dialog.open) return false;
+      const s=session, c=composing;
+      const target=s?.snapshot?.threads.find(t=>t.tag===c.tag);
+      const problem=!s?.snapshot?.sendMessages || c.scope!==s.snapshot.scopeId ||
+        !target || target.turnKey!==c.turnKey || !recent(target) ? '原轮次已变化。请先保留草稿，再重新核对对话。' :
+        !writable(s)||deliveryBusy(s) ? '暂时无法投递，请等同步或上条消息完成。' : '';
+      dialog.querySelector('.err').textContent=problem;
+      dialog.querySelector('[type=submit]').disabled=!!problem;
+      return !problem;
+    }
+    function composer(){
+      const t=detail?.row,s=session;
+      if(!s?.snapshot?.sendMessages||!t?.turnKey||!t.tag||!writable(s)||deliveryBusy(s))return;
+      close();
+      composing={tag:t.tag,turnKey:t.turnKey,scope:s.snapshot.scopeId};
+      modal('发送给 Codex','<form autocomplete="off"><strong class="wrap">'+esc(s.projects.get(t.projectId)?.name)+
+        '</strong><p class="wrap">'+esc(t.title)+'</p><label>消息<textarea autofocus required name="message" rows="5" maxlength="4000" '+
+        'autocomplete="off" autocapitalize="off" placeholder="输入要发给这条对话的内容"></textarea></label>'+
+        '<p class="hint">点击发送后 Aurora 自动转发至此对话，使用只读权限，会消耗 Codex 用量。正在执行时最多等待 10 分钟。请勿粘贴密钥。草稿仅留在当前页面。</p>'+
+        '<div class="err" role="alert"></div><button type="submit" class="btn primary wide">发送</button></form>');
+      dialog.querySelector('form').onsubmit=event=>{
+        event.preventDefault();
+        if(!updateComposer())return;
+        const text=event.currentTarget.elements.message.value.trim();
+        if(!text || new TextEncoder().encode(text).length>4096){
+          dialog.querySelector('.err').textContent='请输入 1 至 4096 字节，中文约 1300 字以内。';return;
+        }
+        void send({op:'message',tag:composing.tag,turnKey:composing.turnKey,text,version:s.snapshot.version});
+      };
+      updateComposer();
     }
     function updateEditor() {
       if (!edit || !dialog.open) return;
@@ -712,6 +780,7 @@
       if (!target || hidden) return;
       const act = target.dataset.act;
       if (act === 'exit') return login();
+      if (act === 'compose') return composer();
       if (act === 'close') return close();
       if (act === 'unlock') return void unlock(target);
       if (act === 'new-unlock' && offer && !createdHere && !unlockRequest && !offer.draft && !offer.noPrf) {
@@ -787,6 +856,12 @@
     }
     function checkIdle() {
       if (enrollment?.until) { isCurrent(enrollment); return; }
+      if(session?.snapshot && !session.purged && stale(session)){
+        session.purged=true;
+        for(const t of session.snapshot.threads){delete t.publicReply;t.updates=[];}
+        if(detail)close();
+        render();
+      }
       if (offer && Date.now() >= offer.until) {
         if (dialog.querySelector('[data-act=setup-unlock]')) close();
         clearOffer(); render();
@@ -800,6 +875,8 @@
         clearOffer();
         suspend();
         close();
+        session.snapshot=null; session.version=''; session.tasks=[];
+        session.projects=null; session.counts=null;
         root.innerHTML = '<main class="splash">' + icon('Pause',30) + '<h2>已暂停同步</h2>' +
           button('resume','继续同步','RefreshCw','primary') + button('exit','退出工作台','LogOut','textbtn') + '</main>';
         if (!hidden) document.body.classList.remove('private');

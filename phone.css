@@ -67,6 +67,12 @@ footer{margin-top:22px;padding:0 3px}
 .excerpt b{font-size:12px;font-weight:650;margin-right:8px;color:var(--green)}
 .message strong{font-size:13px;color:var(--green);margin-right:10px}
 .message time{font-size:12px;color:var(--muted)}
+.delivery{display:flex;align-items:center;gap:10px;padding:12px 15px;margin-bottom:12px;border-radius:12px;background:#dff5ed;color:var(--green);font-size:14px;line-height:1.5}
+.delivery .ico{flex:none}
+.public-reply p{white-space:pre-wrap;line-height:1.75;font-size:15px;overflow-wrap:anywhere}
+.reply-title{margin:20px 0 8px}
+dialog [data-act="compose"]{margin-top:15px}
+dialog textarea[name=message]{width:100%;min-height:132px;resize:vertical;font:inherit;font-size:16px;line-height:1.55;padding:12px;border:1px solid var(--line);border-radius:10px;background:white;color:var(--ink)}
 .quiet-projects summary{padding:14px 4px;margin-bottom:5px;color:var(--green);font-size:14px;cursor:pointer}
 .empty-note{text-align:center;margin:-12px auto 16px;max-width:30em;padding-inline:22px}
 .project-picker,.pager label{position:relative;display:flex;align-items:center;min-width:0}
